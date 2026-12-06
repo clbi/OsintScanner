@@ -59,6 +59,9 @@ type Config struct {
 	// CryptoTimeout is the timeout per crypto handshake.
 	CryptoTimeout Duration `json:"crypto_timeout,omitempty"`
 
+	// Fingerprint asks open services what software they run (HTTP headers,
+	// page title, greeting banners). One GET / per web port by default.
+	Fingerprint bool `json:"fingerprint"`
 	// NetOwner looks up who owns each IP's network (RDAP and ASN).
 	NetOwner bool `json:"net_owner"`
 }
@@ -79,6 +82,7 @@ func Default() Config {
 		CryptoScan:        true,
 		VPNProbes:         true,
 		CryptoTimeout:     Duration(6 * time.Second),
+		Fingerprint:       true,
 		NetOwner:          true,
 	}
 }

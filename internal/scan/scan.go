@@ -17,6 +17,7 @@ import (
 
 	"github.com/clbi/OsintScanner/internal/config"
 	"github.com/clbi/OsintScanner/internal/cryptoscan"
+	"github.com/clbi/OsintScanner/internal/fingerprint"
 	"github.com/clbi/OsintScanner/internal/model"
 	"github.com/clbi/OsintScanner/internal/netowner"
 	"github.com/clbi/OsintScanner/internal/osint"
@@ -155,6 +156,11 @@ func Run(ctx context.Context, cfg config.Config, domain, version string, log Log
 		cryptoStage(ctx, cfg, res, log)
 	}
 
+	// 5. What software do the services run?
+	if cfg.Fingerprint && len(res.Hosts) > 0 && ctx.Err() == nil {
+		fingerprintStage(ctx, cfg, res, log)
+	}
+
 	res.FinishedAt = time.Now().UTC()
 	return res, ctx.Err()
 }
@@ -242,6 +248,30 @@ func cryptoStage(ctx context.Context, cfg config.Config, res *model.Result, log 
 	}
 	log("Post-quantum: %d safe, %d hybrid, %d vulnerable, %d unknown",
 		counts[model.PQSafe], counts[model.PQHybrid], counts[model.PQVulnerable], counts[model.PQUnknown])
+}
+
+// fingerprintStage asks every open TCP service what software it runs.
+func fingerprintStage(ctx context.Context, cfg config.Config, res *model.Result, log Logger) {
+	workers := 20
+	if cfg.Aggressive {
+		workers = 100
+	}
+	fs := fingerprint.New(workers, cfg.CryptoTimeout.D())
+	fs.Aggressive = cfg.Aggressive
+	res.Options.Fingerprint = true
+
+	log("Identifying server software ...")
+	fs.Run(ctx, res.Hosts, nil)
+
+	known := 0
+	for _, h := range res.Hosts {
+		for _, p := range h.Ports {
+			if p.Fingerprint != nil && len(p.Fingerprint.Software) > 0 {
+				known++
+			}
+		}
+	}
+	log("Identified software on %d services", known)
 }
 
 // portStage scans the IPs of all resolved subdomains and stores open ports.

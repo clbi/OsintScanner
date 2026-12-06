@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/clbi/OsintScanner/internal/fingerprint"
 	"github.com/clbi/OsintScanner/internal/model"
 )
 
@@ -56,6 +57,9 @@ type Diff struct {
 	NewPorts          []PortRef      `json:"new_ports"`
 	ClosedPorts       []PortRef      `json:"closed_ports"`
 	CryptoChanges     []CryptoChange `json:"crypto_changes"`
+	// SoftwareChanges lists services whose identified software or version
+	// changed. Only filled when both runs identified software.
+	SoftwareChanges []SoftwareChange `json:"software_changes,omitempty"`
 	// OwnerChanges lists addresses whose network owner changed.
 	OwnerChanges []OwnerChange `json:"owner_changes"`
 	// NewOwners and GoneOwners are network owners that appeared or
@@ -69,7 +73,7 @@ type Diff struct {
 
 // Empty reports whether nothing changed.
 func (d *Diff) Empty() bool {
-	return len(d.NewSubdomains)+len(d.RemovedSubdomains)+len(d.NewPorts)+len(d.ClosedPorts)+len(d.CryptoChanges)+
+	return len(d.NewSubdomains)+len(d.RemovedSubdomains)+len(d.NewPorts)+len(d.ClosedPorts)+len(d.CryptoChanges)+len(d.SoftwareChanges)+
 		len(d.OwnerChanges)+len(d.NewOwners)+len(d.GoneOwners) == 0
 }
 
@@ -176,6 +180,15 @@ type CryptoChange struct {
 	Better int `json:"better"`
 }
 
+// SoftwareChange is a service whose software changed, e.g. a new version.
+type SoftwareChange struct {
+	PortRef
+	// Before is what is gone, After what is new, e.g. "nginx 1.24.0" →
+	// "nginx 1.25.3". Software seen in both runs is left out.
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
 var pqRank = map[string]int{model.PQVulnerable: 0, model.PQUnknown: 1, model.PQHybrid: 2, model.PQSafe: 3}
 
 // Compare lists what changed from prev to cur.
@@ -224,6 +237,13 @@ func Compare(prev, cur *model.Result) *Diff {
 			}
 			d.CryptoChanges = append(d.CryptoChanges, c)
 		}
+		if prev.Options.Fingerprint && cur.Options.Fingerprint {
+			bf, af := fingerprint.Signature(old.port.Fingerprint), fingerprint.Signature(p.port.Fingerprint)
+			if bf != af {
+				gone, added := listDiff(bf, af)
+				d.SoftwareChanges = append(d.SoftwareChanges, SoftwareChange{PortRef: p.ref, Before: gone, After: added})
+			}
+		}
 	}
 	// Ports only count as closed if the new run scanned that IP and port.
 	scanned := map[string]bool{}
@@ -238,6 +258,7 @@ func Compare(prev, cur *model.Result) *Diff {
 	sortRefs(d.NewPorts)
 	sortRefs(d.ClosedPorts)
 	sort.Slice(d.CryptoChanges, func(i, j int) bool { return d.CryptoChanges[i].Key() < d.CryptoChanges[j].Key() })
+	sort.Slice(d.SoftwareChanges, func(i, j int) bool { return d.SoftwareChanges[i].Key() < d.SoftwareChanges[j].Key() })
 
 	compareOwners(d, prev, cur)
 
@@ -248,6 +269,9 @@ func Compare(prev, cur *model.Result) *Diff {
 	if po.VPNProbes != co.VPNProbes {
 		d.SettingsChanged = append(d.SettingsChanged, "VPN probes on/off")
 	}
+	if po.Fingerprint != co.Fingerprint {
+		d.SettingsChanged = append(d.SettingsChanged, "software identification on/off")
+	}
 	if po.NetOwner != co.NetOwner {
 		d.SettingsChanged = append(d.SettingsChanged, "network owner lookup on/off")
 	}
@@ -255,6 +279,37 @@ func Compare(prev, cur *model.Result) *Diff {
 		d.SettingsChanged = append(d.SettingsChanged, "crypto checks on/off")
 	}
 	return d
+}
+
+// listDiff returns what is only in a and only in b, both ", "-separated.
+func listDiff(a, b string) (onlyA, onlyB string) {
+	split := func(s string) []string {
+		if s == "" {
+			return nil
+		}
+		return strings.Split(s, ", ")
+	}
+	in := func(list []string, x string) bool {
+		for _, y := range list {
+			if y == x {
+				return true
+			}
+		}
+		return false
+	}
+	la, lb := split(a), split(b)
+	var ra, rb []string
+	for _, x := range la {
+		if !in(lb, x) {
+			ra = append(ra, x)
+		}
+	}
+	for _, x := range lb {
+		if !in(la, x) {
+			rb = append(rb, x)
+		}
+	}
+	return strings.Join(ra, ", "), strings.Join(rb, ", ")
 }
 
 // sameScope reports whether cur would have found the port if it were open.
