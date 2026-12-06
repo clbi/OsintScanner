@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/clbi/OsintScanner/internal/config"
+	"github.com/clbi/OsintScanner/internal/cryptoscan"
 	"github.com/clbi/OsintScanner/internal/model"
 	"github.com/clbi/OsintScanner/internal/osint"
 	"github.com/clbi/OsintScanner/internal/portscan"
@@ -143,8 +144,47 @@ func Run(ctx context.Context, cfg config.Config, domain, version string, log Log
 		}
 	}
 
+	// 4. Crypto and post-quantum checks on what is open.
+	if cfg.CryptoScan && len(res.Hosts) > 0 && ctx.Err() == nil {
+		cryptoStage(ctx, cfg, res, log)
+	}
+
 	res.FinishedAt = time.Now().UTC()
 	return res, ctx.Err()
+}
+
+// cryptoStage fills in Crypto for every open port and adds UDP VPN services.
+func cryptoStage(ctx context.Context, cfg config.Config, res *model.Result, log Logger) {
+	workers := 20
+	if cfg.Aggressive {
+		workers = 100
+	}
+	cs := cryptoscan.New(workers, cfg.CryptoTimeout.D())
+	cs.UDP = cfg.VPNProbes
+	cs.SSLVPN = cfg.VPNProbes
+	res.Options.CryptoScan = true
+	res.Options.VPNProbes = cfg.VPNProbes
+
+	log("Checking crypto and post-quantum support ...")
+	start := time.Now()
+	last := -1
+	cs.Run(ctx, res.Hosts, func(done, total int) {
+		if pct := done * 100 / total; pct/10 != last/10 || done == total {
+			last = pct
+			log("  %3d%%  %d/%d checks, %s", pct, done, total, time.Since(start).Round(time.Second))
+		}
+	})
+
+	counts := map[string]int{}
+	for _, h := range res.Hosts {
+		for _, p := range h.Ports {
+			if p.Crypto != nil {
+				counts[p.Crypto.PQStatus]++
+			}
+		}
+	}
+	log("Post-quantum: %d safe, %d hybrid, %d vulnerable, %d unknown",
+		counts[model.PQSafe], counts[model.PQHybrid], counts[model.PQVulnerable], counts[model.PQUnknown])
 }
 
 // portStage scans the IPs of all resolved subdomains and stores open ports.
