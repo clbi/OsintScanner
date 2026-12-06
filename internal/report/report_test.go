@@ -124,3 +124,30 @@ func TestWriteAndHistory(t *testing.T) {
 		t.Fatal("older run overwrote latest report")
 	}
 }
+
+func TestCompareOwners(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	a := run(t0, []string{"example.com"}, map[int]string{443: "hybrid"})
+	b := run(t0.Add(time.Hour), []string{"example.com"}, map[int]string{443: "hybrid"})
+	a.Options.NetOwner, b.Options.NetOwner = true, true
+	a.Networks = []model.Network{{Org: "Old Hosting AB", ASN: 64500, IPs: []string{"192.0.2.1"}}}
+	b.Networks = []model.Network{{Org: "New Cloud Inc", ASN: 64501, IPs: []string{"192.0.2.1"}}}
+	d := Compare(a, b)
+	if len(d.OwnerChanges) != 1 || d.OwnerChanges[0].Before != "Old Hosting AB (AS64500)" || d.OwnerChanges[0].After != "New Cloud Inc (AS64501)" {
+		t.Errorf("owner changes: %+v", d.OwnerChanges)
+	}
+	if strings.Join(d.NewOwners, ",") != "New Cloud Inc (AS64501)" || strings.Join(d.GoneOwners, ",") != "Old Hosting AB (AS64500)" {
+		t.Errorf("owners: new %v gone %v", d.NewOwners, d.GoneOwners)
+	}
+	if d.Empty() {
+		t.Error("diff should not be empty")
+	}
+	// A failed lookup is not a change of owner.
+	b.Networks[0] = model.Network{Error: "RDAP: timeout", IPs: []string{"192.0.2.1"}}
+	if d := Compare(a, b); len(d.OwnerChanges) != 0 {
+		t.Errorf("failed lookup reported as change: %+v", d.OwnerChanges)
+	}
+	if p := Trend([]*model.Result{a}); p[0].Owners != 1 {
+		t.Errorf("trend owners: %+v", p)
+	}
+}

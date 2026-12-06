@@ -62,6 +62,8 @@ type Config struct {
 	// Fingerprint asks open services what software they run (HTTP headers,
 	// page title, greeting banners). One GET / per web port by default.
 	Fingerprint bool `json:"fingerprint"`
+	// NetOwner looks up who owns each IP's network (RDAP and ASN).
+	NetOwner bool `json:"net_owner"`
 }
 
 // Default returns the built-in defaults.
@@ -81,6 +83,7 @@ func Default() Config {
 		VPNProbes:         true,
 		CryptoTimeout:     Duration(6 * time.Second),
 		Fingerprint:       true,
+		NetOwner:          true,
 	}
 }
 

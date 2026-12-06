@@ -19,6 +19,7 @@ import (
 	"github.com/clbi/OsintScanner/internal/cryptoscan"
 	"github.com/clbi/OsintScanner/internal/fingerprint"
 	"github.com/clbi/OsintScanner/internal/model"
+	"github.com/clbi/OsintScanner/internal/netowner"
 	"github.com/clbi/OsintScanner/internal/osint"
 	"github.com/clbi/OsintScanner/internal/portscan"
 	"github.com/clbi/OsintScanner/internal/resolve"
@@ -138,6 +139,11 @@ func Run(ctx context.Context, cfg config.Config, domain, version string, log Log
 		return hostLess(res.Subdomains[i].Name, res.Subdomains[j].Name)
 	})
 
+	// 2b. Who owns the networks the addresses are in.
+	if cfg.NetOwner && ctx.Err() == nil {
+		ownerStage(ctx, cfg, r, res, log)
+	}
+
 	// 3. Port scan every unique IP.
 	if cfg.PortScan && ctx.Err() == nil {
 		if err := portStage(ctx, cfg, res, log); err != nil {
@@ -157,6 +163,57 @@ func Run(ctx context.Context, cfg config.Config, domain, version string, log Log
 
 	res.FinishedAt = time.Now().UTC()
 	return res, ctx.Err()
+}
+
+// ownerStage looks up who owns the network of every resolved address.
+func ownerStage(ctx context.Context, cfg config.Config, r *resolve.Resolver, res *model.Result, log Logger) {
+	seen := map[string]bool{}
+	var ips []string
+	for _, s := range res.Subdomains {
+		for _, ip := range s.IPs {
+			if !seen[ip] {
+				seen[ip] = true
+				ips = append(ips, ip)
+			}
+		}
+	}
+	if len(ips) == 0 {
+		return
+	}
+	res.Options.NetOwner = true
+	log("Looking up network owners for %d addresses (RDAP, Team Cymru ASN) ...", len(ips))
+	start := time.Now()
+	timeout := cfg.HTTPTimeout.D()
+	if timeout <= 0 || timeout > 20*time.Second {
+		timeout = 20 * time.Second
+	}
+	l := netowner.New(r.LookupTXT, timeout, cfg.UserAgent)
+	res.Networks = l.Lookup(ctx, ips)
+	owners := map[string]bool{}
+	failed := 0
+	for _, n := range res.Networks {
+		if o := n.Owner(); o != "" {
+			owners[o] = true
+		}
+		if n.Error != "" {
+			failed += len(n.IPs)
+			log("    %-18s lookup failed: %s", n.IPs[0], n.Error)
+			continue
+		}
+		block := n.CIDR
+		if block == "" {
+			block = n.BGPPrefix
+		}
+		as := ""
+		if n.ASN != 0 {
+			as = fmt.Sprintf(" (AS%d)", n.ASN)
+		}
+		log("    %-18s %s%s, %d IPs", block, n.Owner(), as, len(n.IPs))
+	}
+	log("  %d networks, %d owners, %s", len(res.Networks), len(owners), time.Since(start).Round(time.Millisecond))
+	if failed > 0 {
+		log("  owner lookup failed for %d addresses", failed)
+	}
 }
 
 // cryptoStage fills in Crypto for every open port and adds UDP VPN services.
