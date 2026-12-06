@@ -62,6 +62,10 @@ type Diff struct {
 	// disappeared, e.g. a service moved to a new cloud provider.
 	NewOwners  []string `json:"new_owners"`
 	GoneOwners []string `json:"gone_owners"`
+	// DNSChanges lists record sets that changed on names present in both runs.
+	DNSChanges     []DNSChange      `json:"dns_changes,omitempty"`
+	NewDNSIssues   []model.DNSIssue `json:"new_dns_issues,omitempty"`
+	FixedDNSIssues []model.DNSIssue `json:"fixed_dns_issues,omitempty"`
 	// SettingsChanged warns that the runs used different scan settings, so
 	// some differences may come from that rather than from the target.
 	SettingsChanged []string `json:"settings_changed,omitempty"`
@@ -70,7 +74,8 @@ type Diff struct {
 // Empty reports whether nothing changed.
 func (d *Diff) Empty() bool {
 	return len(d.NewSubdomains)+len(d.RemovedSubdomains)+len(d.NewPorts)+len(d.ClosedPorts)+len(d.CryptoChanges)+
-		len(d.OwnerChanges)+len(d.NewOwners)+len(d.GoneOwners) == 0
+		len(d.OwnerChanges)+len(d.NewOwners)+len(d.GoneOwners)+
+		len(d.DNSChanges)+len(d.NewDNSIssues)+len(d.FixedDNSIssues) == 0
 }
 
 // OwnerChange is an address whose network owner differs between runs.
@@ -240,6 +245,7 @@ func Compare(prev, cur *model.Result) *Diff {
 	sort.Slice(d.CryptoChanges, func(i, j int) bool { return d.CryptoChanges[i].Key() < d.CryptoChanges[j].Key() })
 
 	compareOwners(d, prev, cur)
+	compareDNS(d, prev.DNS, cur.DNS)
 
 	po, co := prev.Options, cur.Options
 	if po.Ports != co.Ports || po.PortCount != co.PortCount {
@@ -255,6 +261,93 @@ func Compare(prev, cur *model.Result) *Diff {
 		d.SettingsChanged = append(d.SettingsChanged, "crypto checks on/off")
 	}
 	return d
+}
+
+// DNSChange is one record set that changed between runs.
+type DNSChange struct {
+	Name    string   `json:"name"`
+	Type    string   `json:"type"`
+	Added   []string `json:"added,omitempty"`
+	Removed []string `json:"removed,omitempty"`
+}
+
+// compareDNS fills the DNS part of d. SOA is left out because its serial
+// changes on every zone edit.
+func compareDNS(d *Diff, prev, cur *model.DNSReport) {
+	if prev == nil || cur == nil {
+		return
+	}
+	sets := func(r *model.DNSReport) map[string]map[string]map[string]bool {
+		m := map[string]map[string]map[string]bool{}
+		for _, n := range r.Names {
+			m[n.Name] = map[string]map[string]bool{}
+			for _, rec := range n.Records {
+				if rec.Type == "SOA" {
+					continue
+				}
+				if m[n.Name][rec.Type] == nil {
+					m[n.Name][rec.Type] = map[string]bool{}
+				}
+				m[n.Name][rec.Type][rec.Value] = true
+			}
+		}
+		return m
+	}
+	a, b := sets(prev), sets(cur)
+	for name, bt := range b {
+		at, ok := a[name]
+		if !ok {
+			continue // new names show up as new subdomains
+		}
+		types := map[string]bool{}
+		for t := range at {
+			types[t] = true
+		}
+		for t := range bt {
+			types[t] = true
+		}
+		for t := range types {
+			c := DNSChange{Name: name, Type: t}
+			for v := range bt[t] {
+				if !at[t][v] {
+					c.Added = append(c.Added, v)
+				}
+			}
+			for v := range at[t] {
+				if !bt[t][v] {
+					c.Removed = append(c.Removed, v)
+				}
+			}
+			if len(c.Added)+len(c.Removed) > 0 {
+				sort.Strings(c.Added)
+				sort.Strings(c.Removed)
+				d.DNSChanges = append(d.DNSChanges, c)
+			}
+		}
+	}
+	sort.Slice(d.DNSChanges, func(i, j int) bool {
+		if d.DNSChanges[i].Name != d.DNSChanges[j].Name {
+			return d.DNSChanges[i].Name < d.DNSChanges[j].Name
+		}
+		return d.DNSChanges[i].Type < d.DNSChanges[j].Type
+	})
+
+	key := func(i model.DNSIssue) string { return i.Name + "\x00" + i.Text }
+	had, has := map[string]bool{}, map[string]bool{}
+	for _, i := range prev.Issues {
+		had[key(i)] = true
+	}
+	for _, i := range cur.Issues {
+		has[key(i)] = true
+		if !had[key(i)] && i.Severity != "info" {
+			d.NewDNSIssues = append(d.NewDNSIssues, i)
+		}
+	}
+	for _, i := range prev.Issues {
+		if !has[key(i)] && i.Severity != "info" {
+			d.FixedDNSIssues = append(d.FixedDNSIssues, i)
+		}
+	}
 }
 
 // sameScope reports whether cur would have found the port if it were open.
@@ -345,6 +438,8 @@ type Point struct {
 	OpenPorts  int            `json:"open_ports"`
 	Owners     int            `json:"owners"`
 	PQ         map[string]int `json:"pq"`
+	// DNSIssues counts DNS findings by severity.
+	DNSIssues map[string]int `json:"dns_issues,omitempty"`
 }
 
 // Trend summarises each run for the history chart.
@@ -370,6 +465,12 @@ func Trend(runs []*model.Result) []Point {
 				if pt.Crypto != nil {
 					p.PQ[pt.Crypto.PQStatus]++
 				}
+			}
+		}
+		if r.DNS != nil {
+			p.DNSIssues = map[string]int{}
+			for _, is := range r.DNS.Issues {
+				p.DNSIssues[is.Severity]++
 			}
 		}
 		out = append(out, p)

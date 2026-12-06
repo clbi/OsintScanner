@@ -25,6 +25,9 @@ type Result struct {
 	// Networks tells who owns the address blocks that the resolved IPs are
 	// in, one entry per block and AS.
 	Networks []Network `json:"networks,omitempty"`
+	// DNS holds the DNS records and mail/DNSSEC analysis of the target and
+	// its subdomains.
+	DNS *DNSReport `json:"dns,omitempty"`
 }
 
 // Network is an address block, who holds it and which AS announces it.
@@ -188,6 +191,9 @@ type Options struct {
 	CryptoScan bool     `json:"crypto_scan"`
 	VPNProbes  bool     `json:"vpn_probes"`
 	NetOwner   bool     `json:"net_owner"`
+	DNSRecords bool     `json:"dns_records"`
+	// ZoneTransfer is set when AXFR was attempted against the name servers.
+	ZoneTransfer bool `json:"zone_transfer"`
 }
 
 // SourceStat tells how one OSINT source did during the run.
@@ -211,4 +217,114 @@ type Subdomain struct {
 // WildcardInfo is set when the target answers DNS for random names.
 type WildcardInfo struct {
 	IPs []string `json:"ips"`
+}
+
+// DNSReport is everything found in DNS for the target and its subdomains.
+type DNSReport struct {
+	// Resolver lists the recursive resolvers that were asked.
+	Resolver string    `json:"resolver"`
+	Names    []DNSName `json:"names"`
+	// Truncated is set when there were more names than the configured limit.
+	Truncated int         `json:"truncated,omitempty"`
+	DNSSEC    *DNSSECInfo `json:"dnssec,omitempty"`
+	// DKIM lists keys found under common selectors of the target.
+	DKIM          []DKIMKey      `json:"dkim,omitempty"`
+	DKIMSelectors int            `json:"dkim_selectors_tried,omitempty"`
+	MTASTS        *MTASTSInfo    `json:"mta_sts,omitempty"`
+	TLSRPT        string         `json:"tls_rpt,omitempty"`
+	BIMI          string         `json:"bimi,omitempty"`
+	ZoneTransfer  []ZoneTransfer `json:"zone_transfer,omitempty"`
+	Issues        []DNSIssue     `json:"issues,omitempty"`
+}
+
+// DNSName holds the records of one name.
+type DNSName struct {
+	Name    string      `json:"name"`
+	Records []DNSRecord `json:"records"`
+	SPF     *SPFInfo    `json:"spf,omitempty"`
+	DMARC   *DMARCInfo  `json:"dmarc,omitempty"`
+	// NXDomain is set when the name does not exist in DNS at all.
+	NXDomain bool `json:"nxdomain,omitempty"`
+}
+
+// DNSRecord is one resource record in presentation form.
+type DNSRecord struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+	TTL   uint32 `json:"ttl"`
+}
+
+// SPFInfo is a parsed SPF policy (RFC 7208).
+type SPFInfo struct {
+	Record     string   `json:"record"`
+	Mechanisms []string `json:"mechanisms"`
+	// All is the qualifier of the final "all": "-", "~", "?", "+" or "" if missing.
+	All string `json:"all"`
+	// Lookups counts DNS-querying terms, following includes (limit is 10).
+	Lookups  int      `json:"lookups"`
+	Includes []string `json:"includes,omitempty"`
+	Redirect string   `json:"redirect,omitempty"`
+	// Count is how many SPF records the name has (more than one is an error).
+	Count int `json:"count"`
+}
+
+// DMARCInfo is a parsed DMARC policy (RFC 7489).
+type DMARCInfo struct {
+	Record          string   `json:"record"`
+	Policy          string   `json:"policy"`
+	SubdomainPolicy string   `json:"subdomain_policy,omitempty"`
+	Pct             int      `json:"pct"`
+	RUA             []string `json:"rua,omitempty"`
+	RUF             []string `json:"ruf,omitempty"`
+	ADKIM           string   `json:"adkim,omitempty"`
+	ASPF            string   `json:"aspf,omitempty"`
+	// Inherited is set when the policy comes from the organisational domain.
+	Inherited bool `json:"inherited,omitempty"`
+}
+
+// DKIMKey is one DKIM public key found in DNS.
+type DKIMKey struct {
+	Selector string `json:"selector"`
+	KeyType  string `json:"key_type"`
+	Bits     int    `json:"bits,omitempty"`
+	Revoked  bool   `json:"revoked,omitempty"`
+	Record   string `json:"record"`
+	PQStatus string `json:"pq_status"`
+}
+
+// DNSSECInfo tells whether the zone is signed and with what.
+type DNSSECInfo struct {
+	Signed bool `json:"signed"`
+	// Validated is the resolver's AD flag: the chain of trust checks out.
+	Validated  bool     `json:"validated"`
+	DS         []string `json:"ds,omitempty"`
+	DNSKEY     []string `json:"dnskey,omitempty"`
+	Algorithms []string `json:"algorithms,omitempty"`
+	// PQStatus is always "vulnerable" for signed zones today: no
+	// post-quantum DNSSEC algorithm is standardised yet.
+	PQStatus string `json:"pq_status,omitempty"`
+}
+
+// MTASTSInfo is the MTA-STS record and policy (RFC 8461).
+type MTASTSInfo struct {
+	Record string   `json:"record"`
+	Mode   string   `json:"mode,omitempty"`
+	MX     []string `json:"mx,omitempty"`
+	MaxAge int      `json:"max_age,omitempty"`
+	Error  string   `json:"error,omitempty"`
+}
+
+// ZoneTransfer is one AXFR attempt against a name server.
+type ZoneTransfer struct {
+	Server  string `json:"server"`
+	Allowed bool   `json:"allowed"`
+	Records int    `json:"records,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+// DNSIssue is one finding about a name's DNS.
+type DNSIssue struct {
+	Name     string `json:"name"`
+	Severity string `json:"severity"`
+	Text     string `json:"text"`
 }

@@ -111,6 +111,15 @@ tr.detail td { background: var(--surface-2); padding: 16px 20px; }
 .chart svg { width: 100%; height: 220px; overflow: visible; }
 .chart text { fill: var(--ink-2); font-size: 11px; }
 .chart .grid { stroke: var(--border); }
+.dnsgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.tile { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; background: var(--surface); }
+.tile .tl { color: var(--ink-2); font-size: 12px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.tile .td { font-size: 12.5px; margin-top: 6px; overflow-wrap: anywhere; }
+.dnsmail { margin-bottom: 16px; }
+td.val { overflow-wrap: anywhere; word-break: break-word; max-width: 680px; }
+td.grp { font-weight: 600; }
+tr.cont td.grp { color: transparent; }
+.rtype { display: inline-block; min-width: 52px; text-align: center; border: 1px solid var(--border); border-radius: 5px; padding: 0 6px; font-size: 12px; }
 footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 32px; color: var(--ink-2); font-size: 12px; }
 @media print { header { position: static; } button.ghost { display: none; } tr.detail { display: table-row !important; } }
 </style>
@@ -146,6 +155,7 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 32px; color: var(--i
       <button role="tab" data-tab="services" aria-selected="true">Tjänster</button>
       <button role="tab" data-tab="subs" aria-selected="false">Subdomäner</button>
       <button role="tab" data-tab="owners" aria-selected="false">Nätägare</button>
+      <button role="tab" data-tab="dns" aria-selected="false">DNS</button>
       <button role="tab" data-tab="sources" aria-selected="false">Källor</button>
       <button role="tab" data-tab="history" aria-selected="false">Historik</button>
     </div>
@@ -177,11 +187,19 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 32px; color: var(--i
         <th data-k="org">Ägare</th><th data-k="asn">AS</th><th data-k="cidr">Nät</th><th data-k="country">Land</th><th data-k="ips">Adresser</th><th data-k="abuse">Abuse-kontakt</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
+    <div id="tab-dns" hidden>
+      <div id="dnsbox"></div>
+      <div class="filters">
+        <input type="search" id="qd" placeholder="Sök namn, posttyp eller värde …" aria-label="Sök DNS-poster">
+        <div id="dnschips"></div>
+      </div>
+      <div class="tablewrap"><table id="dnsrec"><thead><tr><th>Namn</th><th>Typ</th><th>Värde</th><th>TTL</th></tr></thead><tbody></tbody></table></div>
+    </div>
     <div id="tab-sources" hidden>
       <div class="tablewrap"><table id="srcs"><thead><tr><th>Källa</th><th>Hittade</th><th>Tid</th><th>Resultat</th></tr></thead><tbody></tbody></table></div>
     </div>
     <div id="tab-history" hidden>
-      <div class="tablewrap"><table id="hist"><thead><tr><th>Körning</th><th>Subdomäner</th><th>Svarar</th><th>IP</th><th>Öppna portar</th><th>Nätägare</th><th>Säker</th><th>Hybrid</th><th>Sårbar</th></tr></thead><tbody></tbody></table></div>
+      <div class="tablewrap"><table id="hist"><thead><tr><th>Körning</th><th>Subdomäner</th><th>Svarar</th><th>IP</th><th>Öppna portar</th><th>Nätägare</th><th>Säker</th><th>Hybrid</th><th>Sårbar</th><th>DNS-problem</th></tr></thead><tbody></tbody></table></div>
     </div>
   </section>
 </main>
@@ -274,6 +292,11 @@ const kpis = [
   ...(NETS.length ? [{ label: "Nätägare", value: new Set(NETS.map(ownerName).filter(Boolean)).size, sub: NETS.filter(n => !n.error).length + " nät", series: T.map(t => t.owners || 0) }] : []),
   { label: "Sårbara för kvantdator", value: pqCount("vulnerable"), sub: "av " + services.filter(x => x.crypto).length + " med krypto", series: T.map(t => (t.pq || {}).vulnerable || 0), status: "vulnerable" },
 ];
+if (R.dns) {
+  const di = R.dns.issues || [], sevN = v => di.filter(i => i.severity === v).length;
+  kpis.push({ label: "DNS-problem", value: sevN("high") + sevN("medium"), sub: sevN("high") + " allvarliga",
+    series: T.filter(t => t.dns_issues).map(t => (t.dns_issues.high || 0) + (t.dns_issues.medium || 0)) });
+}
 for (const k of kpis) {
   const card = h("div", { class: "kpi" }, h("div", { class: "label" }, k.label), h("div", { class: "value" }, k.value.toLocaleString("sv-SE")));
   const prev = k.series.length > 1 ? k.series[k.series.length - 2] : null;
@@ -375,7 +398,7 @@ function sparkline(vals, labels, name) {
   $("#chgsub").textContent = "Jämfört med körningen " + d.previous_at + ".";
   if (d.settings_changed && d.settings_changed.length)
     box.append(h("div", { class: "note", style: "margin-bottom:12px" }, "Obs: inställningarna skiljer sig mellan körningarna (" + d.settings_changed.join(", ") + "), så vissa skillnader kan bero på det."));
-  const empty = !["new_subdomains", "removed_subdomains", "new_ports", "closed_ports", "crypto_changes", "owner_changes", "new_owners", "gone_owners"].some(k => (d[k] || []).length);
+  const empty = !["new_subdomains", "removed_subdomains", "new_ports", "closed_ports", "crypto_changes", "owner_changes", "new_owners", "gone_owners", "dns_changes", "new_dns_issues", "fixed_dns_issues"].some(k => (d[k] || []).length);
   if (empty) { box.append(h("div", { class: "note" }, "Inget har ändrats sedan förra körningen.")); return; }
   const grid = h("div", { class: "changes" });
   const svc = p => `${p.ip} ${p.port}/${p.protocol} ${p.service}` + (p.names && p.names.length ? ` (${p.names[0]}${p.names.length > 1 ? " +" + (p.names.length - 1) : ""})` : "");
@@ -394,6 +417,12 @@ function sparkline(vals, labels, name) {
     h("div", { class: "names" }, x.before + " → " + x.after)));
   card("Nya nätägare", d.new_owners, x => h("li", null, h("span", { class: "plus" }, "+"), x));
   card("Försvunna nätägare", d.gone_owners, x => h("li", null, h("span", { class: "minus" }, "−"), x));
+  card("Ändrade DNS-poster", d.dns_changes, x => h("li", null, h("b", null, x.name), " ", h("span", { class: "rtype" }, x.type),
+    (x.added || []).map(v => h("div", { class: "mono" }, h("span", { class: "plus" }, "+"), v)),
+    (x.removed || []).map(v => h("div", { class: "mono" }, h("span", { class: "minus" }, "−"), v))));
+  const sevLabel = { high: "Hög", medium: "Medel", low: "Låg", info: "Info" };
+  card("Nya DNS-problem", d.new_dns_issues, x => h("li", null, h("span", { class: "sev sev-" + x.severity }, sevLabel[x.severity]), h("b", null, x.name), " ", x.text));
+  card("Åtgärdade DNS-problem", d.fixed_dns_issues, x => h("li", null, h("span", { class: "plus" }, "✓"), h("b", null, x.name), " ", x.text));
   box.append(grid);
 })();
 
@@ -544,6 +573,99 @@ function drawOwners() {
     tb.append(tr, det);
   }
 }
+// ---- DNS
+(function () {
+  const X = R.dns, box = $("#dnsbox");
+  if (!X) { box.append(h("div", { class: "note" }, "DNS-poster samlades inte in i den här körningen (kör utan -no-dns-records).")); $("#qd").parentElement.hidden = true; $("#dnsrec").hidden = true; return; }
+  const apex = (X.names || []).find(n => n.name === R.target) || { name: R.target, records: [] };
+  const recs = (n, t) => (n.records || []).filter(r => r.type === t).map(r => r.value);
+  const mx = recs(apex, "MX").filter(v => !/^\d+ \.?$/.test(v));
+  const OK = { cls: "b-safe", icon: "✓" }, WARN = { cls: "b-hybrid", icon: "!" }, BAD = { cls: "b-vulnerable", icon: "✕" }, NA = { cls: "b-none", icon: "–" };
+  const tiles = [];
+  const tile = (label, st, word, detail) => tiles.push(h("div", { class: "tile" },
+    h("div", { class: "tl" }, label, h("span", { class: "badge " + st.cls }, h("span", { class: "ic", "aria-hidden": "true" }, st.icon), word)),
+    detail ? h("div", { class: "td mono" }, detail) : null));
+  const spf = apex.spf;
+  if (!spf) tile("SPF", mx.length ? BAD : WARN, "saknas", mx.length ? "domänen tar emot e-post" : "");
+  else {
+    const st = spf.count > 1 || spf.lookups > 10 || spf.all === "+" ? BAD : spf.all === "-" || spf.all === "~" || spf.redirect ? OK : WARN;
+    tile("SPF", st, spf.all ? spf.all + "all" : spf.redirect ? "redirect" : "ingen all", spf.lookups + " av 10 DNS-uppslag");
+  }
+  const dm = apex.dmarc;
+  if (!dm) tile("DMARC", mx.length ? BAD : WARN, "saknas");
+  else tile("DMARC", dm.policy === "reject" ? OK : dm.policy === "quarantine" ? OK : WARN, "p=" + (dm.policy || "?"),
+    (dm.pct < 100 ? "pct=" + dm.pct + " · " : "") + (dm.rua && dm.rua.length ? "rapporter till " + dm.rua.join(", ") : "inga rapporter (rua)"));
+  const dk = (X.dkim || []).filter(k => !k.revoked);
+  tile("DKIM", dk.length ? (dk.some(k => k.key_type === "rsa" && k.bits && k.bits < 2048) ? WARN : OK) : NA, dk.length ? dk.length + " nycklar" : "ingen hittad",
+    dk.length ? dk.map(k => k.selector + " (" + k.key_type.toUpperCase() + (k.bits ? " " + k.bits : "") + ")").join(", ") : X.dkim_selectors_tried + " vanliga selektorer provade");
+  const ds = X.dnssec || {};
+  tile("DNSSEC", ds.signed ? (ds.validated ? OK : WARN) : BAD, ds.signed ? (ds.validated ? "validerad" : "ej validerad") : "osignerad",
+    ds.signed ? (ds.algorithms || []).join(", ") + " · klassisk, ej postkvant" : "");
+  const sts = X.mta_sts;
+  tile("MTA-STS", sts ? (sts.error ? BAD : sts.mode === "enforce" ? OK : WARN) : (mx.length ? WARN : NA), sts ? (sts.error ? "fel" : sts.mode) : "saknas",
+    sts ? (sts.error || (sts.mx || []).join(", ")) : "");
+  tile("TLS-RPT", X.tls_rpt ? OK : NA, X.tls_rpt ? "finns" : "saknas", X.tls_rpt || "");
+  tile("BIMI", X.bimi ? OK : NA, X.bimi ? "finns" : "saknas", X.bimi || "");
+  const caa = recs(apex, "CAA");
+  tile("CAA", caa.length ? OK : WARN, caa.length ? caa.length + " poster" : "saknas", caa.join(" · "));
+  const ns = recs(apex, "NS");
+  tile("Namnservrar", ns.length >= 2 ? OK : ns.length ? WARN : BAD, ns.length + " st", ns.join(", "));
+  tile("MX", mx.length ? OK : NA, mx.length ? mx.length + " st" : "ingen e-post", mx.join(", "));
+  const zt = X.zone_transfer || [];
+  if (!R.options || !R.options.zone_transfer) tile("Zonöverföring", NA, "ej testad", "kör med -axfr eller -aggressive");
+  else tile("Zonöverföring", zt.some(z => z.allowed) ? BAD : OK, zt.some(z => z.allowed) ? "tillåten" : "nekad",
+    zt.map(z => z.server + ": " + (z.allowed ? z.records + " poster" : "nekad")).join(" · "));
+  box.append(h("div", { class: "dnsgrid" }, tiles));
+
+  // Parsed mail policies for the apex.
+  const mail = h("div", { class: "detailgrid dnsmail" });
+  if (spf) mail.append(h("div", null, h("h4", null, "SPF för " + apex.name), kv([["Post", h("code", null, spf.record)], ["Mekanismer", algos(spf.mechanisms)],
+    ["Include", (spf.includes || []).join(", ")], ["Redirect", spf.redirect], ["DNS-uppslag", spf.lookups + " av 10"], ["Antal SPF-poster", spf.count > 1 ? spf.count + " (fel!)" : null]])));
+  if (dm) mail.append(h("div", null, h("h4", null, "DMARC för " + apex.name), kv([["Post", h("code", null, dm.record)], ["Policy", dm.policy], ["Subdomänpolicy", dm.subdomain_policy || "samma som policy"],
+    ["Andel", dm.pct + " %"], ["Rapporter (rua)", (dm.rua || []).join(", ") || "inga"], ["Forensik (ruf)", (dm.ruf || []).join(", ")], ["Justering", [dm.adkim && "DKIM " + (dm.adkim === "s" ? "strikt" : "avslappnad"), dm.aspf && "SPF " + (dm.aspf === "s" ? "strikt" : "avslappnad")].filter(Boolean).join(", ")]])));
+  if ((X.dkim || []).length) mail.append(h("div", null, h("h4", null, "DKIM-nycklar"), kv((X.dkim || []).map(k => [k.selector, k.revoked ? "återkallad (tom p=)" : k.key_type.toUpperCase() + (k.bits ? " " + k.bits + " bitar" : "") + " · klassisk signatur"]))));
+  if (ds.signed) mail.append(h("div", null, h("h4", null, "DNSSEC"), kv([["DS", algos(ds.ds)], ["DNSKEY", algos(ds.dnskey)], ["Algoritmer", (ds.algorithms || []).join(", ")],
+    ["Validerad", ds.validated ? "ja (AD-flagga från resolvern)" : "nej"], ["Postkvant", "nej, ingen PQ-algoritm finns standardiserad för DNSSEC"]])));
+  if (mail.childNodes.length) box.append(mail);
+
+  // Findings.
+  const iss = X.issues || [];
+  if (iss.length) {
+    const sevLabel = { high: "Hög", medium: "Medel", low: "Låg", info: "Info" };
+    box.append(h("h4", { style: "margin:0 0 6px;font-size:13px" }, "Fynd och råd (" + iss.length + ")"),
+      h("ul", { class: "issues", style: "margin-bottom:16px" }, iss.map(i => h("li", null, h("span", { class: "sev sev-" + i.severity }, sevLabel[i.severity] || i.severity), h("b", null, i.name), " ", i.text))));
+  }
+  box.append(h("p", { class: "sub" }, (X.names || []).length + " namn med poster · frågat " + X.resolver + (X.truncated ? " · " + X.truncated + " subdomäner hoppades över (dns_max_names)" : "")));
+
+  // Records table.
+  const changed = new Set(((D.diff && D.diff.dns_changes) || []).map(c => c.name + "/" + c.type));
+  const rows = [];
+  for (const n of X.names || []) for (const r of n.records || []) rows.push({ name: n.name, type: r.type, value: r.value, ttl: r.ttl });
+  const types = [...new Set(rows.map(r => r.type))];
+  let typeFilter = "all";
+  const chips = $("#dnschips");
+  const mkChip = (k, label, n) => { const c = h("button", { class: "chip", type: "button", "aria-pressed": k === typeFilter }, label, h("span", { class: "n" }, n));
+    c.addEventListener("click", () => { typeFilter = k; for (const o of chips.children) o.setAttribute("aria-pressed", o === c); draw(); }); chips.append(c); };
+  mkChip("all", "Alla", rows.length);
+  for (const t of types) mkChip(t, t, rows.filter(r => r.type === t).length);
+  $("#qd").addEventListener("input", draw);
+  function draw() {
+    const q = $("#qd").value.trim().toLowerCase();
+    const list = rows.filter(r => (typeFilter === "all" || r.type === typeFilter) && (!q || (r.name + " " + r.type + " " + r.value).toLowerCase().includes(q)));
+    const tb = $("#dnsrec tbody"); tb.replaceChildren();
+    if (!list.length) { tb.append(h("tr", null, h("td", { colspan: 4, class: "empty" }, "Inga DNS-poster matchar."))); return; }
+    let prev = null;
+    for (const r of list) {
+      tb.append(h("tr", { class: r.name === prev ? "cont" : null },
+        h("td", { class: "grp" }, r.name),
+        h("td", null, h("span", { class: "rtype" }, r.type), changed.has(r.name + "/" + r.type) ? h("span", { class: "badge b-hybrid", style: "margin-left:6px" }, "ändrad") : null),
+        h("td", { class: "val mono" }, r.value),
+        h("td", { class: "mono" }, r.ttl)));
+      prev = r.name;
+    }
+  }
+  draw();
+})();
 
 // ---- sources & history
 (function () {
@@ -551,7 +673,7 @@ function drawOwners() {
   for (const x of R.sources || []) tb.append(h("tr", null, h("td", null, x.name), h("td", { class: "mono" }, x.found), h("td", { class: "mono" }, x.duration || ""),
     h("td", null, x.error ? h("span", { class: "sev sev-high" }, "fel") : x.skipped ? h("span", { class: "sev sev-info" }, "överhoppad") : "✓", " ", h("span", { class: "names" }, x.error || x.skipped || ""))));
   const hb = $("#hist tbody");
-  for (const t of [...T].reverse()) hb.append(h("tr", null, h("td", null, t.at), ...[t.subdomains, t.live, t.ips, t.open_ports, t.owners ?? "–", (t.pq || {}).safe || 0, (t.pq || {}).hybrid || 0, (t.pq || {}).vulnerable || 0].map(v => h("td", { class: "mono" }, v))));
+  for (const t of [...T].reverse()) hb.append(h("tr", null, h("td", null, t.at), ...[t.subdomains, t.live, t.ips, t.open_ports, t.owners ?? "–", (t.pq || {}).safe || 0, (t.pq || {}).hybrid || 0, (t.pq || {}).vulnerable || 0, t.dns_issues ? (t.dns_issues.high || 0) + (t.dns_issues.medium || 0) : "–"].map(v => h("td", { class: "mono" }, v))));
 })();
 
 // ---- sorting helpers
@@ -572,7 +694,8 @@ function setupSort(sel, state, redraw) {
 const o = R.options || {};
 $("#foot").textContent = `Inställningar: källor ${(o.sources || []).join(", ")} · DNS-gissning ${o.brute_force ? "på" : "av"} · ` +
   (o.port_scan ? `${o.port_count} portar (${o.ports}), ${o.aggressive ? "aggressivt" : "försiktigt"} läge` : "ingen portskanning") +
-  ` · krypto ${o.crypto_scan ? "på" : "av"} · nätägare ${o.net_owner ? "på" : "av"} · VPN-prober ${o.vpn_probes ? "på" : "av"} · rapport skapad ${fmtDate(D.generated_at)}`;
+  ` · krypto ${o.crypto_scan ? "på" : "av"} · nätägare ${o.net_owner ? "på" : "av"} · VPN-prober ${o.vpn_probes ? "på" : "av"}` +
+  ` · DNS-poster ${o.dns_records ? "på" : "av"}${o.zone_transfer ? " (med AXFR)" : ""} · rapport skapad ${fmtDate(D.generated_at)}`;
 
 drawServices(); drawSubs(); drawOwners();
 })();

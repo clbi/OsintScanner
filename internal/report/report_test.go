@@ -126,3 +126,35 @@ func TestCompareOwners(t *testing.T) {
 		t.Errorf("trend owners: %+v", p)
 	}
 }
+
+func TestCompareDNS(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	a := run(t0, []string{"example.com"}, nil)
+	b := run(t0.Add(time.Hour), []string{"example.com"}, nil)
+	a.DNS = &model.DNSReport{Names: []model.DNSName{{Name: "example.com", Records: []model.DNSRecord{
+		{Type: "MX", Value: "10 old.example.com"}, {Type: "SOA", Value: "ns 1"}, {Type: "TXT", Value: "v=spf1 -all"}}}},
+		Issues: []model.DNSIssue{{Name: "example.com", Severity: "medium", Text: "DMARC p=none"}}}
+	b.DNS = &model.DNSReport{Names: []model.DNSName{{Name: "example.com", Records: []model.DNSRecord{
+		{Type: "MX", Value: "10 new.example.com"}, {Type: "SOA", Value: "ns 2"}, {Type: "TXT", Value: "v=spf1 -all"}}},
+		{Name: "brand-new.example.com", Records: []model.DNSRecord{{Type: "A", Value: "192.0.2.5"}}}},
+		Issues: []model.DNSIssue{{Name: "example.com", Severity: "high", Text: "Ingen CAA"}, {Name: "example.com", Severity: "info", Text: "x"}}}
+	d := Compare(a, b)
+	if len(d.DNSChanges) != 1 || d.DNSChanges[0].Type != "MX" || d.DNSChanges[0].Added[0] != "10 new.example.com" || d.DNSChanges[0].Removed[0] != "10 old.example.com" {
+		t.Errorf("dns changes: %+v", d.DNSChanges)
+	}
+	if len(d.NewDNSIssues) != 1 || d.NewDNSIssues[0].Text != "Ingen CAA" || len(d.FixedDNSIssues) != 1 {
+		t.Errorf("dns issues: new %+v fixed %+v", d.NewDNSIssues, d.FixedDNSIssues)
+	}
+	if d.Empty() {
+		t.Error("Empty with DNS changes")
+	}
+	// Runs without DNS data compare as before.
+	b.DNS = nil
+	if d := Compare(a, b); len(d.DNSChanges)+len(d.NewDNSIssues)+len(d.FixedDNSIssues) != 0 {
+		t.Errorf("no-DNS run: %+v", d)
+	}
+	html, err := Render(b, []*model.Result{a})
+	if err != nil || !strings.Contains(string(html), `id="tab-dns"`) {
+		t.Errorf("render: %v", err)
+	}
+}

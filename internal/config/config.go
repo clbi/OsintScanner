@@ -33,6 +33,14 @@ type Config struct {
 	BruteForce bool `json:"brute_force"`
 	// Wordlist is an optional file with one label per line for guessing.
 	Wordlist string `json:"wordlist"`
+	// DNSRecords collects all DNS records (MX, TXT, SPF, DMARC, DKIM, DNSSEC …)
+	// for the target and its subdomains.
+	DNSRecords bool `json:"dns_records"`
+	// DNSMaxNames caps how many subdomains get the full record lookup.
+	DNSMaxNames int `json:"dns_max_names"`
+	// ZoneTransfer tries a zone transfer (AXFR) against the target's name
+	// servers. It is also done in aggressive mode.
+	ZoneTransfer bool `json:"zone_transfer"`
 	// IncludeUnresolved keeps names that no longer resolve in the result.
 	IncludeUnresolved bool `json:"include_unresolved"`
 
@@ -73,6 +81,8 @@ func Default() Config {
 		DNSTimeout:        Duration(5 * time.Second),
 		BruteForce:        true,
 		IncludeUnresolved: true,
+		DNSRecords:        true,
+		DNSMaxNames:       500,
 		PortScan:          true,
 		Ports:             "top1000",
 		MaxHosts:          256,
