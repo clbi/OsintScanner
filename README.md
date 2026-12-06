@@ -73,7 +73,7 @@ och resultatet visar vilka subdomäner som pekar dit.
 
 | Läge | Samtidiga | Per IP | Takt | Timeout | Omförsök |
 |---|---|---|---|---|---|
-| Försiktig (standard) | 100 | 20 | 300/s | 2 s | 1 |
+| Försiktig (standard) | 200 | 64 | 300/s | 1,5 s | 1 |
 | Aggressiv (`-aggressive`) | 1000 | 300 | obegränsad | 1 s | 0 |
 
 För öppna portar läses en kort banner (t.ex. `SSH-2.0-OpenSSH_9.6`) som används

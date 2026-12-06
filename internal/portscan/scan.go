@@ -35,7 +35,7 @@ type Options struct {
 // Polite is the default: gentle enough not to trip most IDS rate alarms or
 // overload small servers.
 func Polite() Options {
-	return Options{Workers: 100, PerHost: 20, Timeout: 2 * time.Second, Rate: 300, Retries: 1, BannerTimeout: 3 * time.Second}
+	return Options{Workers: 200, PerHost: 64, Timeout: 1500 * time.Millisecond, Rate: 300, Retries: 1, BannerTimeout: 3 * time.Second}
 }
 
 // Aggressive is fast and loud.
