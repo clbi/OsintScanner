@@ -191,7 +191,18 @@ func ownerStage(ctx context.Context, cfg config.Config, r *resolve.Resolver, res
 		}
 		if n.Error != "" {
 			failed += len(n.IPs)
+			log("    %-18s lookup failed: %s", n.IPs[0], n.Error)
+			continue
 		}
+		block := n.CIDR
+		if block == "" {
+			block = n.BGPPrefix
+		}
+		as := ""
+		if n.ASN != 0 {
+			as = fmt.Sprintf(" (AS%d)", n.ASN)
+		}
+		log("    %-18s %s%s, %d IPs", block, n.Owner(), as, len(n.IPs))
 	}
 	log("  %d networks, %d owners, %s", len(res.Networks), len(owners), time.Since(start).Round(time.Millisecond))
 	if failed > 0 {
