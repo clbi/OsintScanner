@@ -161,7 +161,7 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 32px; color: var(--i
     </div>
     <div id="tab-services">
       <div class="filters">
-        <input type="search" id="q" placeholder="Sök värd, IP, port, tjänst, algoritm …" aria-label="Sök tjänster">
+        <input type="search" id="q" placeholder="Sök värd, IP, port, tjänst, programvara, algoritm …" aria-label="Sök tjänster">
         <div id="chips"></div>
       </div>
       <div class="tablewrap"><table id="svc"><thead><tr>
@@ -268,7 +268,7 @@ const services = [];
 for (const host of R.hosts || []) for (const p of host.ports || []) {
   const c = p.crypto;
   services.push({ ip: host.ip, names: host.names || [], port: p.port, proto: p.protocol, service: p.service,
-    product: p.product || "", banner: p.banner || "", owner: ownerShort(host.ip), crypto: c, pq: c ? c.pq_status : "none",
+    product: p.product || "", banner: p.banner || "", owner: ownerShort(host.ip), crypto: c, pq: c ? c.pq_status : "none", fp: p.fingerprint || null,
     issues: (c && c.issues) || [] });
 }
 const sevRank = { high: 3, medium: 2, low: 1, info: 0 };
@@ -398,7 +398,7 @@ function sparkline(vals, labels, name) {
   $("#chgsub").textContent = "Jämfört med körningen " + d.previous_at + ".";
   if (d.settings_changed && d.settings_changed.length)
     box.append(h("div", { class: "note", style: "margin-bottom:12px" }, "Obs: inställningarna skiljer sig mellan körningarna (" + d.settings_changed.join(", ") + "), så vissa skillnader kan bero på det."));
-  const empty = !["new_subdomains", "removed_subdomains", "new_ports", "closed_ports", "crypto_changes", "owner_changes", "new_owners", "gone_owners", "dns_changes", "new_dns_issues", "fixed_dns_issues"].some(k => (d[k] || []).length);
+  const empty = !["new_subdomains", "removed_subdomains", "new_ports", "closed_ports", "crypto_changes", "software_changes", "owner_changes", "new_owners", "gone_owners", "dns_changes", "new_dns_issues", "fixed_dns_issues"].some(k => (d[k] || []).length);
   if (empty) { box.append(h("div", { class: "note" }, "Inget har ändrats sedan förra körningen.")); return; }
   const grid = h("div", { class: "changes" });
   const svc = p => `${p.ip} ${p.port}/${p.protocol} ${p.service}` + (p.names && p.names.length ? ` (${p.names[0]}${p.names.length > 1 ? " +" + (p.names.length - 1) : ""})` : "");
@@ -411,6 +411,8 @@ function sparkline(vals, labels, name) {
   card("Ändrad krypto", d.crypto_changes, x => h("li", null,
     h("span", { class: x.better > 0 ? "plus" : x.better < 0 ? "minus" : "" }, x.better > 0 ? "▲" : x.better < 0 ? "▼" : "•"),
     svc(x), h("br"), badge(x.before_pq || "none"), " → ", badge(x.after_pq || "none"),
+    h("div", { class: "names mono" }, (x.before || "–") + " → " + (x.after || "–"))));
+  card("Ändrad programvara", d.software_changes, x => h("li", null, h("span", { style: "margin-right:6px;font-weight:700" }, "•"), svc(x),
     h("div", { class: "names mono" }, (x.before || "–") + " → " + (x.after || "–"))));
   card("Byte av nätägare", d.owner_changes, x => h("li", null, h("span", { class: "minus" }, "⇄"),
     x.ip + (x.names && x.names.length ? ` (${x.names[0]}${x.names.length > 1 ? " +" + (x.names.length - 1) : ""})` : ""),
@@ -442,11 +444,12 @@ for (const [k, label] of chipDefs) {
     onclick: ev => { svcFilter = k; for (const c of chipBox.children) c.setAttribute("aria-pressed", c.dataset.k === k); drawServices(); } },
     label, h("span", { class: "n" }, n)));
 }
-const searchText = x => [x.ip, x.owner, ...x.names, x.port, x.proto, x.service, x.product, x.banner, x.crypto && x.crypto.summary,
+const searchText = x => [x.ip, ...x.names, x.port, x.proto, x.service, x.product, x.banner, x.crypto && x.crypto.summary,
+  x.fp && x.fp.summary, x.fp && x.fp.os, x.fp && x.fp.http && x.fp.http.title, x.owner,
   ...x.issues.map(i => i.text), x.crypto && x.crypto.ssh && x.crypto.ssh.kex.join(" "), x.crypto && x.crypto.tls && (x.crypto.tls.pq_groups || []).join(" ")].join(" ").toLowerCase();
 const worstSev = x => Math.max(-1, ...x.issues.map(i => sevRank[i.severity] ?? 0));
 const sortKey = {
-  pq: x => pqRank[x.pq] * 10 - worstSev(x), host: x => (x.names[0] || x.ip), port: x => x.port, service: x => x.product || x.service,
+  pq: x => pqRank[x.pq] * 10 - worstSev(x), host: x => (x.names[0] || x.ip), port: x => x.port, service: x => (x.fp && x.fp.summary) || x.product || x.service,
   crypto: x => x.crypto ? x.crypto.summary : "~", issues: x => -(worstSev(x) * 100 + x.issues.length),
 };
 $("#q").addEventListener("input", drawServices);
@@ -466,7 +469,8 @@ function drawServices() {
       h("td", null, h("div", null, x.names[0] || x.ip), h("div", { class: "names" }, x.ip + (x.names.length > 1 ? " · +" + (x.names.length - 1) + " namn" : "")),
         x.owner ? h("div", { class: "names" }, x.owner) : null),
       h("td", { class: "mono" }, x.port + "/" + x.proto),
-      h("td", null, x.product || x.service),
+      h("td", null, h("div", null, x.product || x.service),
+        x.fp && (x.fp.summary || x.fp.os) ? h("div", { class: "names", title: "Identifierad programvara" }, [x.fp.summary, x.fp.os].filter(Boolean).join(" · ")) : null),
       h("td", { class: "mono" }, x.crypto ? x.crypto.summary : (x.banner || "–")),
       issuesCell);
     const det = h("tr", { class: "detail", hidden: true }, h("td", { colspan: 6 }, details(x)));
@@ -487,6 +491,14 @@ function details(x) {
   const g = h("div", { class: "detailgrid" });
   const c = x.crypto;
   g.append(h("div", null, h("h4", null, "Tjänst"), kv([["Värdnamn", x.names.join(", ")], ["IP", x.ip], ["Port", x.port + "/" + x.proto], ["Tjänst", x.service], ["Produkt", x.product], ["Banner", x.banner && h("code", null, x.banner)]])));
+  if (x.fp) {
+    const f = x.fp, w = f.http || {}, hd = w.headers || {};
+    g.append(h("div", null, h("h4", null, "Programvara"), kv([
+      ["Identifierat", (f.software || []).length ? h("ul", { class: "issues" }, f.software.map(sw => h("li", null, h("b", null, sw.name + (sw.version ? " " + sw.version : "")), h("span", { class: "meta" }, " · " + sw.source)))) : "inget"],
+      ["Operativsystem", f.os], ["Adress", w.url && h("code", null, w.url)], ["HTTP-status", w.status || ""], ["Sidtitel", w.title],
+      ["Omdirigerar till", w.location && h("code", null, w.location)],
+      ["Headers", Object.keys(hd).length ? h("div", null, Object.entries(hd).map(([k, v]) => h("div", null, h("code", null, k + ": " + v)))) : ""]])));
+  }
   const net = ownerOf.get(x.ip);
   if (net) g.append(h("div", null, h("h4", null, "Nätägare"), netKV(net)));
   if (c && c.tls) {
@@ -694,7 +706,7 @@ function setupSort(sel, state, redraw) {
 const o = R.options || {};
 $("#foot").textContent = `Inställningar: källor ${(o.sources || []).join(", ")} · DNS-gissning ${o.brute_force ? "på" : "av"} · ` +
   (o.port_scan ? `${o.port_count} portar (${o.ports}), ${o.aggressive ? "aggressivt" : "försiktigt"} läge` : "ingen portskanning") +
-  ` · krypto ${o.crypto_scan ? "på" : "av"} · nätägare ${o.net_owner ? "på" : "av"} · VPN-prober ${o.vpn_probes ? "på" : "av"}` +
+  ` · krypto ${o.crypto_scan ? "på" : "av"} · nätägare ${o.net_owner ? "på" : "av"} · programvara ${o.fingerprint ? "på" : "av"} · VPN-prober ${o.vpn_probes ? "på" : "av"}` +
   ` · DNS-poster ${o.dns_records ? "på" : "av"}${o.zone_transfer ? " (med AXFR)" : ""} · rapport skapad ${fmtDate(D.generated_at)}`;
 
 drawServices(); drawSubs(); drawOwners();
