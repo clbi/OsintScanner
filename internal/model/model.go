@@ -40,6 +40,95 @@ type Port struct {
 	Protocol string `json:"protocol"`
 	Service  string `json:"service"`
 	Banner   string `json:"banner,omitempty"`
+	// Product names a detected product, e.g. "Fortinet SSL VPN".
+	Product string  `json:"product,omitempty"`
+	Crypto  *Crypto `json:"crypto,omitempty"`
+}
+
+// Post-quantum status of a service.
+const (
+	// PQSafe: key exchange and authentication are both post-quantum.
+	PQSafe = "safe"
+	// PQHybrid: post-quantum (hybrid) key exchange, classical authentication.
+	// Traffic is protected against "harvest now, decrypt later".
+	PQHybrid = "hybrid"
+	// PQVulnerable: classical key exchange only.
+	PQVulnerable = "vulnerable"
+	// PQUnknown: crypto could not be determined.
+	PQUnknown = "unknown"
+)
+
+// Crypto describes what cryptography a service uses.
+type Crypto struct {
+	// Protocol is "tls", "ssh", "ikev2", "openvpn" or "pptp".
+	Protocol string `json:"protocol"`
+	PQStatus string `json:"pq_status"`
+	// Summary is one human-readable line, e.g. "TLS 1.3, X25519MLKEM768, AES-128-GCM".
+	Summary string   `json:"summary"`
+	TLS     *TLSInfo `json:"tls,omitempty"`
+	SSH     *SSHInfo `json:"ssh,omitempty"`
+	IKE     *IKEInfo `json:"ike,omitempty"`
+	Issues  []Issue  `json:"issues,omitempty"`
+}
+
+// Issue is one finding about a service's crypto.
+type Issue struct {
+	// Severity is "high", "medium", "low" or "info".
+	Severity string `json:"severity"`
+	Text     string `json:"text"`
+}
+
+// TLSInfo is the result of TLS handshakes with a service.
+type TLSInfo struct {
+	SNI      string `json:"sni,omitempty"`
+	STARTTLS string `json:"starttls,omitempty"`
+	Version  string `json:"version"`
+	Cipher   string `json:"cipher"`
+	// KeyExchange is the negotiated group, e.g. "X25519MLKEM768".
+	KeyExchange string `json:"key_exchange"`
+	// PQGroups lists hybrid post-quantum groups the server accepts.
+	PQGroups []string `json:"pq_groups,omitempty"`
+	// LegacyVersions lists accepted versions older than TLS 1.2.
+	LegacyVersions []string  `json:"legacy_versions,omitempty"`
+	TLS13          bool      `json:"tls13"`
+	Cert           *CertInfo `json:"cert,omitempty"`
+}
+
+// CertInfo describes the leaf certificate.
+type CertInfo struct {
+	Subject            string    `json:"subject"`
+	Issuer             string    `json:"issuer"`
+	SANs               []string  `json:"sans,omitempty"`
+	NotBefore          time.Time `json:"not_before"`
+	NotAfter           time.Time `json:"not_after"`
+	KeyType            string    `json:"key_type"`
+	SignatureAlgorithm string    `json:"signature_algorithm"`
+	PQSignature        bool      `json:"pq_signature"`
+	SelfSigned         bool      `json:"self_signed"`
+	Trusted            bool      `json:"trusted"`
+	VerifyError        string    `json:"verify_error,omitempty"`
+}
+
+// SSHInfo lists what an SSH server offers in its key exchange init.
+type SSHInfo struct {
+	Banner   string   `json:"banner"`
+	Kex      []string `json:"kex"`
+	HostKeys []string `json:"host_keys"`
+	Ciphers  []string `json:"ciphers"`
+	MACs     []string `json:"macs"`
+	PQKex    []string `json:"pq_kex,omitempty"`
+}
+
+// IKEInfo is what an IKEv2 responder chose from our proposals.
+type IKEInfo struct {
+	Encryption string `json:"encryption,omitempty"`
+	PRF        string `json:"prf,omitempty"`
+	Integrity  string `json:"integrity,omitempty"`
+	DHGroup    string `json:"dh_group,omitempty"`
+	// AdditionalKE is the RFC 9370 additional key exchange, e.g. "ML-KEM-768".
+	AdditionalKE string `json:"additional_ke,omitempty"`
+	// Notify is set when the responder answered with an error notification.
+	Notify string `json:"notify,omitempty"`
 }
 
 // Options records the settings a run used, so a report can explain why two
@@ -52,6 +141,8 @@ type Options struct {
 	Aggressive bool     `json:"aggressive"`
 	Ports      string   `json:"ports,omitempty"`
 	PortCount  int      `json:"port_count,omitempty"`
+	CryptoScan bool     `json:"crypto_scan"`
+	VPNProbes  bool     `json:"vpn_probes"`
 }
 
 // SourceStat tells how one OSINT source did during the run.

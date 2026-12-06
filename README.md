@@ -12,8 +12,8 @@ postkvantsäker, och skriver en HTML-rapport som jämförs mot tidigare körning
 |---|---|---|
 | 1 | Subdomäner från öppna källor, DNS-verifiering, färdiga binärer | ✅ |
 | 2 | Portskanning (top-1000, försiktig/aggressiv) | ✅ |
-| 3 | Krypto och postkvant (TLS, SSH, VPN) | Pågår |
-| 4 | HTML-rapport med jämförelse mot tidigare körningar | Planerad |
+| 3 | Krypto och postkvant (TLS, SSH, VPN) | ✅ |
+| 4 | HTML-rapport med jämförelse mot tidigare körningar | Pågår |
 
 ## Installation
 
@@ -30,7 +30,7 @@ Ladda ner rätt fil för din dator från
 Packa upp och kör `osintscanner`. På macOS kan du behöva ta bort karantänflaggan
 första gången: `xattr -d com.apple.quarantine ./osintscanner`.
 
-Eller bygg själv med Go 1.24+:
+Eller bygg själv med Go 1.26+:
 
 ```sh
 go install github.com/clbi/OsintScanner/cmd/osintscanner@latest
@@ -62,6 +62,9 @@ Resultatet sparas som `osintscanner-results/<domän>_<tid>.json`.
 | `-ipv6` | Skanna även IPv6-adresser |
 | `-max-hosts N` | Max antal IP-adresser att portskanna (standard 256, 0 = obegränsat) |
 | `-no-portscan` | Hoppa över portskanningen |
+| `-no-crypto` | Hoppa över krypto- och postkvantkontrollen |
+| `-no-vpn` | Hoppa över UDP-proberna för VPN (IKEv2, OpenVPN) och SSL-VPN-igenkänning |
+| `-crypto-timeout 6s` | Timeout per handskakning |
 
 Flaggor går före konfigfilen, som går före standardvärdena.
 
@@ -95,6 +98,28 @@ Alla är gratis. Bara AlienVault kräver en (gratis) nyckel.
 | `dns-guess` | Gissning av vanliga namn mot DNS, med wildcard-filtrering |
 
 En källa som är nere eller har slut på kvot stoppar inte de andra; felet syns i resultatet.
+
+## Krypto och postkvant
+
+Varje öppen tjänst får en postkvantstatus:
+
+| Status | Betydelse |
+|---|---|
+| **safe** | Både nyckelutbyte och autentisering är postkvantsäkra (t.ex. ML-KEM + ML-DSA) |
+| **hybrid** | Postkvant-hybrid nyckelutbyte (t.ex. X25519MLKEM768) med klassisk autentisering. Skyddar mot "spara nu, dekryptera senare" |
+| **vulnerable** | Endast klassiskt nyckelutbyte (RSA, ECDH, DH). Inspelad trafik kan dekrypteras av en framtida kvantdator |
+| **unknown** | Tjänsten svarade men kryptot gick inte att avgöra utifrån |
+
+Vad som kontrolleras:
+
+- **TLS** (HTTPS och alla andra TLS-portar, samt STARTTLS för SMTP, IMAP, POP3 och FTP): version, chiffer, förhandlad grupp, vilka hybridgrupper som accepteras (X25519MLKEM768, SecP256r1MLKEM768, SecP384r1MLKEM1024), om TLS 1.0/1.1 accepteras, certifikatets nyckel och signaturalgoritm (inkl. ML-DSA/SLH-DSA), giltighet och förtroende.
+- **SSH**: serverns KEXINIT läses utan inloggning: nyckelutbyten (mlkem768x25519-sha256, sntrup761x25519-sha512), värdnycklar, chiffer och MAC, samt svaga äldre algoritmer.
+- **IKEv2/IPsec** (UDP 500 och 4500): ett IKE_SA_INIT skickas med ML-KEM-512/768/1024 som extra nyckelutbyte enligt RFC 9370, och svaret visar om VPN-servern väljer ML-KEM.
+- **OpenVPN** (UDP/TCP 1194): upptäcks om servern svarar utan tls-crypt.
+- **SSL-VPN**: Fortinet, Cisco AnyConnect, Palo Alto GlobalProtect, Ivanti/Pulse, Citrix, SonicWall och Check Point känns igen på HTTPS-portar; deras TLS kontrolleras som ovan.
+- **PPTP** (TCP 1723): markeras alltid som sårbart.
+
+WireGuard svarar inte på okända avsändare och kan därför inte upptäckas utifrån.
 
 ## Släppa en ny version
 

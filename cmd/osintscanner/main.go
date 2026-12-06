@@ -82,6 +82,9 @@ func runScan(args []string) int {
 		portRate    = fs.Int("rate", 0, "max new connections per second (overrides mode)")
 		ipv6        = fs.Bool("ipv6", false, "also port scan IPv6 addresses")
 		maxHosts    = fs.Int("max-hosts", -1, "max IPs to port scan, 0 = no limit (default 256)")
+		noCrypto    = fs.Bool("no-crypto", false, "skip the crypto / post-quantum checks")
+		noVPN       = fs.Bool("no-vpn", false, "skip UDP VPN probes (IKEv2, OpenVPN) and SSL VPN detection")
+		cryptoTO    = fs.Duration("crypto-timeout", 0, "timeout per crypto handshake (default 6s)")
 	)
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: osintscanner scan [flags] <domain>")
@@ -137,6 +140,12 @@ func runScan(args []string) int {
 			cfg.IPv6 = *ipv6
 		case "max-hosts":
 			cfg.MaxHosts = *maxHosts
+		case "no-crypto":
+			cfg.CryptoScan = !*noCrypto
+		case "no-vpn":
+			cfg.VPNProbes = !*noVPN
+		case "crypto-timeout":
+			cfg.CryptoTimeout = config.Duration(*cryptoTO)
 		}
 	})
 
@@ -187,7 +196,7 @@ func runScan(args []string) int {
 func splitArgs(args []string) (flags, pos []string) {
 	boolFlags := map[string]bool{
 		"no-brute": true, "only-resolved": true, "q": true, "h": true, "help": true,
-		"no-portscan": true, "aggressive": true, "ipv6": true,
+		"no-portscan": true, "aggressive": true, "ipv6": true, "no-crypto": true, "no-vpn": true,
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]

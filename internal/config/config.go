@@ -50,6 +50,14 @@ type Config struct {
 	IPv6 bool `json:"ipv6"`
 	// MaxHosts stops runaway scans of huge CDN footprints (0 = no limit).
 	MaxHosts int `json:"max_hosts"`
+
+	// CryptoScan checks TLS, SSH and VPN crypto and post-quantum status.
+	CryptoScan bool `json:"crypto_scan"`
+	// VPNProbes sends UDP probes for IKEv2 (500/4500) and OpenVPN (1194)
+	// and looks for SSL VPN login pages.
+	VPNProbes bool `json:"vpn_probes"`
+	// CryptoTimeout is the timeout per crypto handshake.
+	CryptoTimeout Duration `json:"crypto_timeout,omitempty"`
 }
 
 // Default returns the built-in defaults.
@@ -65,6 +73,9 @@ func Default() Config {
 		PortScan:          true,
 		Ports:             "top1000",
 		MaxHosts:          256,
+		CryptoScan:        true,
+		VPNProbes:         true,
+		CryptoTimeout:     Duration(6 * time.Second),
 	}
 }
 
