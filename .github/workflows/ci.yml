@@ -34,3 +34,6 @@ jobs:
       - name: Live port scan of scanme.nmap.org (informational)
         continue-on-error: true
         run: go run ./cmd/osintscanner scan scanme.nmap.org -o /tmp/out2 -no-brute -ports 21,22,80,443,9929,31337
+      - name: Show what the live scan found (informational)
+        continue-on-error: true
+        run: grep -h -E '"(port|service|banner|summary|title|status)":' /tmp/out2/*.json || true
