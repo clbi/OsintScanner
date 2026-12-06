@@ -141,9 +141,12 @@ WireGuard svarar inte på okända avsändare och kan därför inte upptäckas ut
 
 ## Släppa en ny version
 
+Antingen pusha en tagg:
+
 ```sh
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
-GitHub Actions bygger då binärer för macOS, Linux och Windows med GoReleaser och
+eller gå till **Actions → Release → Run workflow** och skriv versionen (t.ex. `v0.1.0`),
+så skapar arbetsflödet taggen själv. GitHub Actions bygger då binärer för macOS, Linux och Windows med GoReleaser och
 lägger upp dem under Releases.
