@@ -56,6 +56,31 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+func TestCompareSoftware(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	fp := func(v string) *model.Fingerprint {
+		return &model.Fingerprint{Summary: "nginx " + v, Software: []model.Software{{Name: "nginx", Version: v, Source: "Server-header"}}}
+	}
+	a := run(t0, []string{"example.com"}, map[int]string{443: "hybrid"})
+	b := run(t0.Add(time.Hour), []string{"example.com"}, map[int]string{443: "hybrid"})
+	a.Hosts[0].Ports[0].Fingerprint = fp("1.24.0")
+	b.Hosts[0].Ports[0].Fingerprint = fp("1.25.3")
+
+	// Runs from before fingerprinting existed must not show changes.
+	if d := Compare(a, b); len(d.SoftwareChanges) != 0 {
+		t.Errorf("old run: %+v", d.SoftwareChanges)
+	}
+	a.Options.Fingerprint, b.Options.Fingerprint = true, true
+	d := Compare(a, b)
+	if len(d.SoftwareChanges) != 1 || d.SoftwareChanges[0].Before != "nginx 1.24.0" || d.SoftwareChanges[0].After != "nginx 1.25.3" || d.Empty() {
+		t.Errorf("changes: %+v", d.SoftwareChanges)
+	}
+	html, err := Render(b, []*model.Result{a})
+	if err != nil || !strings.Contains(string(html), `"software_changes"`) || !strings.Contains(string(html), "nginx 1.25.3") {
+		t.Errorf("render: %v", err)
+	}
+}
+
 func TestWriteAndHistory(t *testing.T) {
 	dir := t.TempDir()
 	t0 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)

@@ -2,7 +2,7 @@
 
 Kartlägger en domäns internetexponerade yta: hittar subdomäner via öppna källor,
 skannar öppna portar, visar vilken krypto varje tjänst kör och om den är
-postkvantsäker, och skriver en HTML-rapport som jämförs mot tidigare körningar.
+postkvantsäker, vilken serverprogramvara som svarar, och skriver en HTML-rapport som jämförs mot tidigare körningar.
 
 > **Skanna bara domäner du äger eller har tillstånd att testa.**
 
@@ -14,6 +14,7 @@ postkvantsäker, och skriver en HTML-rapport som jämförs mot tidigare körning
 | 2 | Portskanning (top-1000, försiktig/aggressiv) | ✅ |
 | 3 | Krypto och postkvant (TLS, SSH, VPN) | ✅ |
 | 4 | HTML-rapport med jämförelse mot tidigare körningar | ✅ |
+| 5 | Identifiering av serverprogramvara (headers, banners) | ✅ |
 
 ## Installation
 
@@ -71,6 +72,7 @@ data med `osintscanner report osintscanner-results/<fil>.json`.
 | `-no-crypto` | Hoppa över krypto- och postkvantkontrollen |
 | `-no-vpn` | Hoppa över UDP-proberna för VPN (IKEv2, OpenVPN) och SSL-VPN-igenkänning |
 | `-crypto-timeout 6s` | Timeout per handskakning |
+| `-no-fingerprint` | Fråga inte tjänsterna vilken programvara de kör |
 
 Flaggor går före konfigfilen, som går före standardvärdena.
 
@@ -97,7 +99,8 @@ En enda HTML-fil utan externa beroenden, med ljust och mörkt läge:
 - Nyckeltal med trend över tidigare körningar
 - Postkvantstatus nu och per körning
 - Förändringar sedan förra körningen: nya och försvunna subdomäner, nya och stängda portar, ändrad krypto (bättre ▲ eller sämre ▼)
-- Sökbar och filtrerbar tabell över alla tjänster; klicka på en rad för TLS-, certifikat-, SSH- eller IKE-detaljer och råd
+- Ändrad programvara sedan förra körningen, t.ex. `nginx 1.24.0 → nginx 1.25.3`
+- Sökbar och filtrerbar tabell över alla tjänster med identifierad programvara; klicka på en rad för programvara, headers, TLS-, certifikat-, SSH- eller IKE-detaljer och råd
 - Subdomäner, källornas resultat och historik
 
 ## OSINT-källor
@@ -138,6 +141,25 @@ Vad som kontrolleras:
 - **PPTP** (TCP 1723): markeras alltid som sårbart.
 
 WireGuard svarar inte på okända avsändare och kan därför inte upptäckas utifrån.
+
+## Serverprogramvara
+
+Efter kryptokontrollen frågas varje öppen TCP-tjänst vad den kör, med bara det
+en vanlig klient ser:
+
+- **Webb** (HTTP och HTTPS): en enda `GET /` med rätt värdnamn. Headers som
+  `Server`, `X-Powered-By`, `X-AspNet-Version` och `X-Generator`, kakor som
+  `PHPSESSID` och `JSESSIONID`, sidans titel och `<meta name="generator">`
+  (t.ex. WordPress 6.4). Omdirigeringar sparas men följs inte, så bara den
+  skannade servern kontaktas.
+- **Banners**: SSH (OpenSSH, Dropbear, …), FTP (vsftpd, ProFTPD, FileZilla, IIS),
+  SMTP (Postfix, Exim, Exchange), IMAP/POP3 (Dovecot, Courier), MySQL/MariaDB
+  och VNC. Bannern för IMAPS, POP3S och SMTPS läses över TLS.
+- **Operativsystem** när tjänsten själv nämner det, t.ex. `(Ubuntu)`.
+
+I försiktigt läge får bara portar som ser ut som webbservrar en HTTP-förfrågan.
+Med `-aggressive` prövas även tysta portar med okänd tjänst. Uppgifterna är vad
+servern påstår: de kan vara dolda eller förfalskade.
 
 ## Släppa en ny version
 

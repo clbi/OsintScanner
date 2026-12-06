@@ -90,6 +90,7 @@ func runScan(args []string) int {
 		noCrypto    = fs.Bool("no-crypto", false, "skip the crypto / post-quantum checks")
 		noVPN       = fs.Bool("no-vpn", false, "skip UDP VPN probes (IKEv2, OpenVPN) and SSL VPN detection")
 		cryptoTO    = fs.Duration("crypto-timeout", 0, "timeout per crypto handshake (default 6s)")
+		noFP        = fs.Bool("no-fingerprint", false, "do not ask services what software they run (headers, banners)")
 	)
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: osintscanner scan [flags] <domain>")
@@ -153,6 +154,8 @@ func runScan(args []string) int {
 			cfg.VPNProbes = !*noVPN
 		case "crypto-timeout":
 			cfg.CryptoTimeout = config.Duration(*cryptoTO)
+		case "no-fingerprint":
+			cfg.Fingerprint = !*noFP
 		}
 	})
 
@@ -210,7 +213,7 @@ func runScan(args []string) int {
 func splitArgs(args []string) (flags, pos []string) {
 	boolFlags := map[string]bool{
 		"no-brute": true, "only-resolved": true, "q": true, "h": true, "help": true,
-		"no-portscan": true, "aggressive": true, "ipv6": true, "no-crypto": true, "no-vpn": true,
+		"no-portscan": true, "aggressive": true, "ipv6": true, "no-crypto": true, "no-vpn": true, "no-fingerprint": true,
 	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]

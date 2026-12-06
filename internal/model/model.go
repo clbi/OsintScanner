@@ -43,6 +43,38 @@ type Port struct {
 	// Product names a detected product, e.g. "Fortinet SSL VPN".
 	Product string  `json:"product,omitempty"`
 	Crypto  *Crypto `json:"crypto,omitempty"`
+	// Fingerprint is what software the service appears to run.
+	Fingerprint *Fingerprint `json:"fingerprint,omitempty"`
+}
+
+// Fingerprint is what a service tells about the software behind it, from
+// headers, banners and the start page. Nothing here is verified: servers can
+// hide or fake these values.
+type Fingerprint struct {
+	// Summary is one line, e.g. "nginx 1.24.0, PHP 8.2.12, WordPress 6.4".
+	Summary  string     `json:"summary,omitempty"`
+	Software []Software `json:"software,omitempty"`
+	// OS is an operating system named by the service, e.g. "Ubuntu".
+	OS   string    `json:"os,omitempty"`
+	HTTP *HTTPInfo `json:"http,omitempty"`
+}
+
+// Software is one identified product.
+type Software struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	// Source tells where it was seen, e.g. "Server header" or "SSH banner".
+	Source string `json:"source"`
+}
+
+// HTTPInfo is the answer to one GET of the start page.
+type HTTPInfo struct {
+	URL      string `json:"url"`
+	Status   int    `json:"status"`
+	Title    string `json:"title,omitempty"`
+	Location string `json:"location,omitempty"`
+	// Headers holds the response headers that reveal software.
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // Post-quantum status of a service.
@@ -143,6 +175,8 @@ type Options struct {
 	PortCount  int      `json:"port_count,omitempty"`
 	CryptoScan bool     `json:"crypto_scan"`
 	VPNProbes  bool     `json:"vpn_probes"`
+	// Fingerprint is true when services were asked what software they run.
+	Fingerprint bool `json:"fingerprint,omitempty"`
 }
 
 // SourceStat tells how one OSINT source did during the run.

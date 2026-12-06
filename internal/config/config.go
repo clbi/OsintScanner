@@ -58,6 +58,10 @@ type Config struct {
 	VPNProbes bool `json:"vpn_probes"`
 	// CryptoTimeout is the timeout per crypto handshake.
 	CryptoTimeout Duration `json:"crypto_timeout,omitempty"`
+
+	// Fingerprint asks open services what software they run (HTTP headers,
+	// page title, greeting banners). One GET / per web port by default.
+	Fingerprint bool `json:"fingerprint"`
 }
 
 // Default returns the built-in defaults.
@@ -76,6 +80,7 @@ func Default() Config {
 		CryptoScan:        true,
 		VPNProbes:         true,
 		CryptoTimeout:     Duration(6 * time.Second),
+		Fingerprint:       true,
 	}
 }
 
