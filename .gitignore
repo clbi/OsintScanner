@@ -1,0 +1,5 @@
+/osintscanner
+/osintscanner.exe
+/dist/
+/osintscanner-results/
+*.test
