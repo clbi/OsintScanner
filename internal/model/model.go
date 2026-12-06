@@ -22,6 +22,50 @@ type Result struct {
 	Wildcard      *WildcardInfo `json:"wildcard,omitempty"`
 	// Hosts holds one entry per scanned IP address, with its open ports.
 	Hosts []Host `json:"hosts,omitempty"`
+	// Networks tells who owns the address blocks that the resolved IPs are
+	// in, one entry per block and AS.
+	Networks []Network `json:"networks,omitempty"`
+}
+
+// Network is an address block, who holds it and which AS announces it.
+// It comes from RDAP (the registries' WHOIS successor) and Team Cymru's
+// IP-to-ASN service.
+type Network struct {
+	// CIDR is the registered block, e.g. "193.10.0.0/16". A block that is
+	// not a single prefix holds several, comma-separated.
+	CIDR string `json:"cidr,omitempty"`
+	// Range is the first and last address of the block.
+	Range string `json:"range,omitempty"`
+	// Name is the registry's name for the block (netname).
+	Name   string `json:"name,omitempty"`
+	Handle string `json:"handle,omitempty"`
+	// Org is the organisation that holds the block.
+	Org     string `json:"org,omitempty"`
+	Country string `json:"country,omitempty"`
+	// Registry is the RIR: ARIN, RIPE, APNIC, LACNIC or AFRINIC.
+	Registry   string `json:"registry,omitempty"`
+	AbuseEmail string `json:"abuse_email,omitempty"`
+	// ASN and ASName name the autonomous system that announces the IP.
+	ASN       int    `json:"asn,omitempty"`
+	ASName    string `json:"as_name,omitempty"`
+	BGPPrefix string `json:"bgp_prefix,omitempty"`
+	// IPs are the scanned addresses that are in this block.
+	IPs []string `json:"ips"`
+	// Error is set when nothing could be looked up.
+	Error string `json:"error,omitempty"`
+}
+
+// Owner returns a short name for who owns the network.
+func (n *Network) Owner() string {
+	switch {
+	case n.Org != "":
+		return n.Org
+	case n.ASName != "":
+		return n.ASName
+	case n.Name != "":
+		return n.Name
+	}
+	return ""
 }
 
 // Host is one IP address that was port scanned.
@@ -143,6 +187,7 @@ type Options struct {
 	PortCount  int      `json:"port_count,omitempty"`
 	CryptoScan bool     `json:"crypto_scan"`
 	VPNProbes  bool     `json:"vpn_probes"`
+	NetOwner   bool     `json:"net_owner"`
 }
 
 // SourceStat tells how one OSINT source did during the run.

@@ -56,6 +56,12 @@ type Diff struct {
 	NewPorts          []PortRef      `json:"new_ports"`
 	ClosedPorts       []PortRef      `json:"closed_ports"`
 	CryptoChanges     []CryptoChange `json:"crypto_changes"`
+	// OwnerChanges lists addresses whose network owner changed.
+	OwnerChanges []OwnerChange `json:"owner_changes"`
+	// NewOwners and GoneOwners are network owners that appeared or
+	// disappeared, e.g. a service moved to a new cloud provider.
+	NewOwners  []string `json:"new_owners"`
+	GoneOwners []string `json:"gone_owners"`
 	// SettingsChanged warns that the runs used different scan settings, so
 	// some differences may come from that rather than from the target.
 	SettingsChanged []string `json:"settings_changed,omitempty"`
@@ -63,7 +69,88 @@ type Diff struct {
 
 // Empty reports whether nothing changed.
 func (d *Diff) Empty() bool {
-	return len(d.NewSubdomains)+len(d.RemovedSubdomains)+len(d.NewPorts)+len(d.ClosedPorts)+len(d.CryptoChanges) == 0
+	return len(d.NewSubdomains)+len(d.RemovedSubdomains)+len(d.NewPorts)+len(d.ClosedPorts)+len(d.CryptoChanges)+
+		len(d.OwnerChanges)+len(d.NewOwners)+len(d.GoneOwners) == 0
+}
+
+// OwnerChange is an address whose network owner differs between runs.
+type OwnerChange struct {
+	IP     string   `json:"ip"`
+	Names  []string `json:"names,omitempty"`
+	Before string   `json:"before"`
+	After  string   `json:"after"`
+}
+
+// OwnerLabel names who owns n, with its AS, e.g. "Example AB (AS1234)".
+func OwnerLabel(n *model.Network) string {
+	o := n.Owner()
+	if n.ASN != 0 {
+		if o == "" {
+			return "AS" + strconv.Itoa(n.ASN)
+		}
+		return o + " (AS" + strconv.Itoa(n.ASN) + ")"
+	}
+	return o
+}
+
+// owners maps each IP to its owner label; failed lookups are left out.
+func owners(r *model.Result) map[string]string {
+	m := map[string]string{}
+	for i := range r.Networks {
+		n := &r.Networks[i]
+		if n.Error != "" {
+			continue
+		}
+		l := OwnerLabel(n)
+		if l == "" {
+			continue
+		}
+		for _, ip := range n.IPs {
+			m[ip] = l
+		}
+	}
+	return m
+}
+
+func compareOwners(d *Diff, prev, cur *model.Result) {
+	if !prev.Options.NetOwner || !cur.Options.NetOwner {
+		return
+	}
+	oa, ob := owners(prev), owners(cur)
+	names := map[string][]string{}
+	for _, s := range cur.Subdomains {
+		for _, ip := range s.IPs {
+			names[ip] = append(names[ip], s.Name)
+		}
+	}
+	for ip, after := range ob {
+		if before, ok := oa[ip]; ok && before != after {
+			n := names[ip]
+			sort.Strings(n)
+			d.OwnerChanges = append(d.OwnerChanges, OwnerChange{IP: ip, Names: n, Before: before, After: after})
+		}
+	}
+	sort.Slice(d.OwnerChanges, func(i, j int) bool { return d.OwnerChanges[i].IP < d.OwnerChanges[j].IP })
+	set := func(m map[string]string) map[string]bool {
+		s := map[string]bool{}
+		for _, v := range m {
+			s[v] = true
+		}
+		return s
+	}
+	sa, sb := set(oa), set(ob)
+	for o := range sb {
+		if !sa[o] {
+			d.NewOwners = append(d.NewOwners, o)
+		}
+	}
+	for o := range sa {
+		if !sb[o] {
+			d.GoneOwners = append(d.GoneOwners, o)
+		}
+	}
+	sort.Strings(d.NewOwners)
+	sort.Strings(d.GoneOwners)
 }
 
 // PortRef names one service.
@@ -152,12 +239,17 @@ func Compare(prev, cur *model.Result) *Diff {
 	sortRefs(d.ClosedPorts)
 	sort.Slice(d.CryptoChanges, func(i, j int) bool { return d.CryptoChanges[i].Key() < d.CryptoChanges[j].Key() })
 
+	compareOwners(d, prev, cur)
+
 	po, co := prev.Options, cur.Options
 	if po.Ports != co.Ports || po.PortCount != co.PortCount {
 		d.SettingsChanged = append(d.SettingsChanged, fmt.Sprintf("ports %q → %q", po.Ports, co.Ports))
 	}
 	if po.VPNProbes != co.VPNProbes {
 		d.SettingsChanged = append(d.SettingsChanged, "VPN probes on/off")
+	}
+	if po.NetOwner != co.NetOwner {
+		d.SettingsChanged = append(d.SettingsChanged, "network owner lookup on/off")
 	}
 	if po.CryptoScan != co.CryptoScan {
 		d.SettingsChanged = append(d.SettingsChanged, "crypto checks on/off")
@@ -251,6 +343,7 @@ type Point struct {
 	Live       int            `json:"live"`
 	IPs        int            `json:"ips"`
 	OpenPorts  int            `json:"open_ports"`
+	Owners     int            `json:"owners"`
 	PQ         map[string]int `json:"pq"`
 }
 
@@ -262,6 +355,13 @@ func Trend(runs []*model.Result) []Point {
 		for _, s := range r.Subdomains {
 			if s.Resolved {
 				p.Live++
+			}
+		}
+		seen := map[string]bool{}
+		for i := range r.Networks {
+			if o := r.Networks[i].Owner(); o != "" && !seen[o] {
+				seen[o] = true
+				p.Owners++
 			}
 		}
 		for _, h := range r.Hosts {
