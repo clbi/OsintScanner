@@ -13,7 +13,7 @@ postkvantsäker, och skriver en HTML-rapport som jämförs mot tidigare körning
 | 1 | Subdomäner från öppna källor, DNS-verifiering, färdiga binärer | ✅ |
 | 2 | Portskanning (top-1000, försiktig/aggressiv) | ✅ |
 | 3 | Krypto och postkvant (TLS, SSH, VPN) | ✅ |
-| 4 | HTML-rapport med jämförelse mot tidigare körningar | Pågår |
+| 4 | HTML-rapport med jämförelse mot tidigare körningar | ✅ |
 
 ## Installation
 
@@ -42,7 +42,13 @@ go install github.com/clbi/OsintScanner/cmd/osintscanner@latest
 osintscanner scan example.com
 ```
 
-Resultatet sparas som `osintscanner-results/<domän>_<tid>.json`.
+Varje körning sparar två filer i `osintscanner-results/`:
+
+- `<domän>_<tid>.json`: all data från körningen
+- `<domän>_<tid>.html`: rapporten, som jämförs mot tidigare JSON-filer för samma domän i katalogen
+
+`<domän>.html` visar alltid den senaste körningen. Bygg om en rapport från sparad
+data med `osintscanner report osintscanner-results/<fil>.json`.
 
 | Flagga | Betydelse |
 |---|---|
@@ -81,6 +87,18 @@ och resultatet visar vilka subdomäner som pekar dit.
 
 För öppna portar läses en kort banner (t.ex. `SSH-2.0-OpenSSH_9.6`) som används
 för att känna igen tjänsten.
+
+## Rapporten
+
+![Exempel på rapport](docs/report.png)
+
+En enda HTML-fil utan externa beroenden, med ljust och mörkt läge:
+
+- Nyckeltal med trend över tidigare körningar
+- Postkvantstatus nu och per körning
+- Förändringar sedan förra körningen: nya och försvunna subdomäner, nya och stängda portar, ändrad krypto (bättre ▲ eller sämre ▼)
+- Sökbar och filtrerbar tabell över alla tjänster; klicka på en rad för TLS-, certifikat-, SSH- eller IKE-detaljer och råd
+- Subdomäner, källornas resultat och historik
 
 ## OSINT-källor
 

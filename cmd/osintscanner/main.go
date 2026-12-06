@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/clbi/OsintScanner/internal/config"
 	"github.com/clbi/OsintScanner/internal/osint"
+	"github.com/clbi/OsintScanner/internal/report"
 	"github.com/clbi/OsintScanner/internal/scan"
 )
 
@@ -27,6 +29,7 @@ const usage = `osintscanner - map a domain's internet-facing services
 
 Usage:
   osintscanner scan [flags] <domain>   Run a scan
+  osintscanner report <file.json>...   Rebuild HTML reports from saved runs
   osintscanner sources                 List OSINT sources
   osintscanner config                  Print the default config as JSON
   osintscanner version                 Print version
@@ -44,6 +47,8 @@ func main() {
 	switch os.Args[1] {
 	case "scan":
 		os.Exit(runScan(os.Args[2:]))
+	case "report":
+		os.Exit(runReport(os.Args[2:]))
 	case "sources":
 		for _, n := range osint.Names() {
 			fmt.Println(n)
@@ -110,6 +115,8 @@ func runScan(args []string) int {
 		switch f.Name {
 		case "o":
 			cfg.OutputDir = *out
+		case "report":
+			os.Exit(runReport(os.Args[2:]))
 		case "sources":
 			cfg.Sources = strings.Split(*sources, ",")
 		case "resolver":
@@ -172,6 +179,11 @@ func runScan(args []string) int {
 		fmt.Fprintln(os.Stderr, "write:", werr)
 		return 1
 	}
+	htmlPath, rerr := report.Write(cfg.OutputDir, res)
+	if rerr != nil {
+		fmt.Fprintln(os.Stderr, "report:", rerr)
+		return 1
+	}
 
 	live := 0
 	for _, s := range res.Subdomains {
@@ -183,8 +195,10 @@ func runScan(args []string) int {
 	for _, h := range res.Hosts {
 		open += len(h.Ports)
 	}
-	log("Done in %s: %d names, %d resolve, %d IPs scanned, %d open ports. Saved %s",
-		time.Since(start).Round(time.Second), len(res.Subdomains), live, len(res.Hosts), open, path)
+	log("Done in %s: %d names, %d resolve, %d IPs scanned, %d open ports.",
+		time.Since(start).Round(time.Second), len(res.Subdomains), live, len(res.Hosts), open)
+	log("Data:   %s", path)
+	log("Report: %s", htmlPath)
 	if err != nil {
 		return 130
 	}
@@ -219,4 +233,30 @@ func splitArgs(args []string) (flags, pos []string) {
 		}
 	}
 	return flags, pos
+}
+
+// runReport rebuilds the HTML report for saved JSON results, comparing each
+// with the earlier runs in the same directory.
+func runReport(files []string) int {
+	if len(files) == 0 {
+		fmt.Fprintln(os.Stderr, "Usage: osintscanner report <result.json>...")
+		return 2
+	}
+	status := 0
+	for _, f := range files {
+		res, err := report.LoadResult(f)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			status = 1
+			continue
+		}
+		out, err := report.Write(filepath.Dir(f), res)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, f+":", err)
+			status = 1
+			continue
+		}
+		fmt.Println(out)
+	}
+	return status
 }
