@@ -76,6 +76,8 @@ func runScan(args []string) int {
 		dnsWorkers  = fs.Int("dns-workers", 0, "parallel DNS lookups")
 		noBrute     = fs.Bool("no-brute", false, "do not guess common subdomain names")
 		wordlist    = fs.String("wordlist", "", "file with subdomain labels to guess, one per line")
+		noDNSRecs   = fs.Bool("no-dns-records", false, "skip the DNS record lookup (MX, TXT, SPF, DMARC, DKIM, DNSSEC …)")
+		axfr        = fs.Bool("axfr", false, "try a zone transfer (AXFR) against the name servers (also done with -aggressive)")
 		onlyLive    = fs.Bool("only-resolved", false, "drop names that do not resolve")
 		httpTimeout = fs.Duration("http-timeout", 0, "timeout per OSINT request")
 		quiet       = fs.Bool("q", false, "no progress output")
@@ -129,6 +131,10 @@ func runScan(args []string) int {
 			cfg.BruteForce = !*noBrute
 		case "wordlist":
 			cfg.Wordlist = *wordlist
+		case "no-dns-records":
+			cfg.DNSRecords = !*noDNSRecs
+		case "axfr":
+			cfg.ZoneTransfer = *axfr
 		case "only-resolved":
 			cfg.IncludeUnresolved = !*onlyLive
 		case "http-timeout":

@@ -17,6 +17,7 @@ import (
 
 	"github.com/clbi/OsintScanner/internal/config"
 	"github.com/clbi/OsintScanner/internal/cryptoscan"
+	"github.com/clbi/OsintScanner/internal/dnsinfo"
 	"github.com/clbi/OsintScanner/internal/fingerprint"
 	"github.com/clbi/OsintScanner/internal/model"
 	"github.com/clbi/OsintScanner/internal/netowner"
@@ -144,6 +145,11 @@ func Run(ctx context.Context, cfg config.Config, domain, version string, log Log
 		ownerStage(ctx, cfg, r, res, log)
 	}
 
+	// 2c. All DNS records and mail/DNSSEC analysis.
+	if cfg.DNSRecords && ctx.Err() == nil {
+		dnsStage(ctx, cfg, res, log)
+	}
+
 	// 3. Port scan every unique IP.
 	if cfg.PortScan && ctx.Err() == nil {
 		if err := portStage(ctx, cfg, res, log); err != nil {
@@ -214,6 +220,39 @@ func ownerStage(ctx context.Context, cfg config.Config, r *resolve.Resolver, res
 	if failed > 0 {
 		log("  owner lookup failed for %d addresses", failed)
 	}
+}
+
+// dnsStage collects DNS records for the target and its subdomains.
+func dnsStage(ctx context.Context, cfg config.Config, res *model.Result, log Logger) {
+	var subs, dead []string
+	for _, s := range res.Subdomains {
+		if s.Name == res.Target {
+			continue
+		}
+		if s.Resolved {
+			subs = append(subs, s.Name)
+		} else {
+			dead = append(dead, s.Name)
+		}
+	}
+	axfr := cfg.ZoneTransfer || cfg.Aggressive
+	res.Options.DNSRecords = true
+	res.Options.ZoneTransfer = axfr
+	res.DNS = dnsinfo.Collect(ctx, dnsinfo.Options{
+		Server:       cfg.Resolver,
+		Workers:      cfg.DNSWorkers,
+		Timeout:      cfg.DNSTimeout.D(),
+		MaxNames:     cfg.DNSMaxNames,
+		ZoneTransfer: axfr,
+		HTTPTimeout:  cfg.HTTPTimeout.D(),
+		UserAgent:    cfg.UserAgent,
+	}, res.Target, append(subs, dead...), dnsinfo.Logger(log))
+	counts := map[string]int{}
+	for _, is := range res.DNS.Issues {
+		counts[is.Severity]++
+	}
+	log("DNS: %d names with records, %d high / %d medium / %d low findings",
+		len(res.DNS.Names), counts["high"], counts["medium"], counts["low"])
 }
 
 // cryptoStage fills in Crypto for every open port and adds UDP VPN services.

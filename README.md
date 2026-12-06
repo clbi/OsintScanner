@@ -16,6 +16,7 @@ postkvantsäker, vilken serverprogramvara som svarar, och skriver en HTML-rappor
 | 4 | HTML-rapport med jämförelse mot tidigare körningar | ✅ |
 | 5 | Identifiering av serverprogramvara (headers, banners) | ✅ |
 | 6 | Nätägare per IP (RDAP, ASN) | ✅ |
+| 7 | DNS-flik: alla poster, SPF, DMARC, DKIM, DNSSEC, MTA-STS m.m. | ✅ |
 
 ## Installation
 
@@ -71,6 +72,8 @@ data med `osintscanner report osintscanner-results/<fil>.json`.
 | `-max-hosts N` | Max antal IP-adresser att portskanna (standard 256, 0 = obegränsat) |
 | `-no-portscan` | Hoppa över portskanningen |
 | `-no-crypto` | Hoppa över krypto- och postkvantkontrollen |
+| `-no-dns-records` | Hoppa över DNS-fliken (alla poster och e-post/DNSSEC-analys) |
+| `-axfr` | Försök med zonöverföring (AXFR) mot namnservrarna. Görs också med `-aggressive` |
 | `-no-vpn` | Hoppa över UDP-proberna för VPN (IKEv2, OpenVPN) och SSL-VPN-igenkänning |
 | `-crypto-timeout 6s` | Timeout per handskakning |
 | `-no-fingerprint` | Fråga inte tjänsterna vilken programvara de kör |
@@ -132,6 +135,26 @@ För varje IP-adress som subdomänerna pekar på tas reda på vem som äger nät
 - **Team Cymru IP-till-ASN** (över DNS): vilket AS som annonserar adressen, AS-namnet och BGP-prefixet.
 
 Uppslagen cachas per nätblock, BGP-prefix och AS, så många adresser i samma nät kostar ett uppslag. Uppslagen är passiva och rör inte målet. Stäng av med `-no-owner`.
+
+## DNS
+
+För huvuddomänen och varje subdomän (högst `dns_max_names`, 500 som standard)
+hämtas A, AAAA, CNAME, MX, NS, TXT och CAA. För huvuddomänen dessutom SOA,
+DNSKEY/DS (DNSSEC), DMARC, DKIM under ett 30-tal vanliga selektorer, MTA-STS
+(posten och policyfilen), TLS-RPT, BIMI och vanliga SRV-poster (SIP, XMPP,
+autodiscover, CalDAV, IMAP, Kerberos …). Frågorna går till `-resolver` eller,
+om den inte är satt, till 1.1.1.1 / 8.8.8.8 / 9.9.9.9, eftersom de validerar
+DNSSEC.
+
+Analysen flaggar bland annat saknad eller svag SPF (`+all`, `?all`, fler än 10
+DNS-uppslag, flera SPF-poster), saknad DMARC eller `p=none`, korta DKIM-nycklar,
+osignerad eller ovaliderad DNSSEC, saknad CAA och MTA-STS, en enda namnserver,
+öppen zonöverföring och hängande CNAME (med varning för subdomain takeover på
+kända molntjänster). DNSSEC och DKIM använder alltid klassiska signaturer; det
+finns ännu ingen standardiserad postkvantalgoritm för dem.
+
+Rapporten visar ändrade poster och nya eller åtgärdade DNS-problem jämfört med
+förra körningen. SOA jämförs inte, eftersom serienumret ändras vid varje ändring.
 
 ## Krypto och postkvant
 
