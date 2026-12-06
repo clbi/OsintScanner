@@ -45,3 +45,22 @@ func TestWriteJSON(t *testing.T) {
 		t.Fatalf("round trip: %v %+v", err, back)
 	}
 }
+
+func TestIPNames(t *testing.T) {
+	subs := []model.Subdomain{
+		{Name: "b.example.com", IPs: []string{"10.0.0.2", "2001:db8::1"}},
+		{Name: "a.example.com", IPs: []string{"10.0.0.2", "10.0.0.10"}},
+	}
+	got := ipNames(subs, false)
+	if len(got) != 2 || strings.Join(got["10.0.0.2"], ",") != "a.example.com,b.example.com" {
+		t.Fatalf("v4 only: %v", got)
+	}
+	if len(ipNames(subs, true)) != 3 {
+		t.Fatal("ipv6 not included")
+	}
+	ips := []string{"2001:db8::1", "10.0.0.10", "10.0.0.2"}
+	sort.Slice(ips, func(i, j int) bool { return ipLess(ips[i], ips[j]) })
+	if strings.Join(ips, " ") != "10.0.0.2 10.0.0.10 2001:db8::1" {
+		t.Fatalf("order: %v", ips)
+	}
+}

@@ -102,13 +102,19 @@ func (s HackerTarget) Enumerate(ctx context.Context, c *Client, domain string) (
 	return out, sc.Err()
 }
 
-// AlienVault queries AlienVault OTX passive DNS.
+// AlienVault queries AlienVault OTX passive DNS. OTX now requires a free
+// account key (set OTX_API_KEY or "api_keys": {"alienvault": "..."}).
 type AlienVault struct{ BaseURL string }
 
 func (AlienVault) Name() string { return "alienvault" }
 
 func (s AlienVault) Enumerate(ctx context.Context, c *Client, domain string) ([]string, error) {
-	body, err := c.Get(ctx, fmt.Sprintf("%s/api/v1/indicators/domain/%s/passive_dns", s.BaseURL, url.PathEscape(domain)))
+	key := c.Keys["alienvault"]
+	if key == "" {
+		return nil, ErrSkipped{"needs a free OTX API key (OTX_API_KEY)"}
+	}
+	body, err := c.GetWithHeaders(ctx, fmt.Sprintf("%s/api/v1/indicators/domain/%s/passive_dns", s.BaseURL, url.PathEscape(domain)),
+		map[string]string{"X-OTX-API-KEY": key})
 	if err != nil {
 		return nil, err
 	}

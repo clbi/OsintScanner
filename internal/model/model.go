@@ -20,6 +20,26 @@ type Result struct {
 	Sources       []SourceStat  `json:"sources"`
 	Subdomains    []Subdomain   `json:"subdomains"`
 	Wildcard      *WildcardInfo `json:"wildcard,omitempty"`
+	// Hosts holds one entry per scanned IP address, with its open ports.
+	Hosts []Host `json:"hosts,omitempty"`
+}
+
+// Host is one IP address that was port scanned.
+type Host struct {
+	IP string `json:"ip"`
+	// Names are the subdomains that resolve to this IP.
+	Names []string `json:"names"`
+	Ports []Port   `json:"ports"`
+	// Filtered counts ports that did not answer at all (likely firewalled).
+	Filtered int `json:"filtered,omitempty"`
+}
+
+// Port is one open port.
+type Port struct {
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"`
+	Service  string `json:"service"`
+	Banner   string `json:"banner,omitempty"`
 }
 
 // Options records the settings a run used, so a report can explain why two
@@ -28,6 +48,10 @@ type Options struct {
 	Sources    []string `json:"sources"`
 	BruteForce bool     `json:"brute_force"`
 	Resolver   string   `json:"resolver,omitempty"`
+	PortScan   bool     `json:"port_scan"`
+	Aggressive bool     `json:"aggressive"`
+	Ports      string   `json:"ports,omitempty"`
+	PortCount  int      `json:"port_count,omitempty"`
 }
 
 // SourceStat tells how one OSINT source did during the run.
@@ -35,6 +59,7 @@ type SourceStat struct {
 	Name     string `json:"name"`
 	Found    int    `json:"found"`
 	Error    string `json:"error,omitempty"`
+	Skipped  string `json:"skipped,omitempty"`
 	Duration string `json:"duration"`
 }
 

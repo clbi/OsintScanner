@@ -19,6 +19,9 @@ type Config struct {
 	HTTPTimeout Duration `json:"http_timeout"`
 	// UserAgent is sent to OSINT sources.
 	UserAgent string `json:"user_agent"`
+	// APIKeys holds optional free API keys by source name, e.g.
+	// {"alienvault": "..."}. OTX_API_KEY in the environment also works.
+	APIKeys map[string]string `json:"api_keys,omitempty"`
 
 	// Resolver is an optional DNS server ("1.1.1.1" or "1.1.1.1:53").
 	Resolver string `json:"resolver"`
@@ -32,6 +35,21 @@ type Config struct {
 	Wordlist string `json:"wordlist"`
 	// IncludeUnresolved keeps names that no longer resolve in the result.
 	IncludeUnresolved bool `json:"include_unresolved"`
+
+	// PortScan turns the TCP port scan on or off.
+	PortScan bool `json:"port_scan"`
+	// Ports is "top1000", "all" or a list like "22,80,443,8000-8100".
+	Ports string `json:"ports"`
+	// Aggressive switches to fast, loud scanning. Default is polite.
+	Aggressive bool `json:"aggressive"`
+	// The fields below override the polite/aggressive presets when non-zero.
+	PortWorkers int      `json:"port_workers,omitempty"`
+	PortTimeout Duration `json:"port_timeout,omitempty"`
+	PortRate    int      `json:"port_rate,omitempty"`
+	// IPv6 also scans IPv6 addresses (off by default; many networks lack v6 routes).
+	IPv6 bool `json:"ipv6"`
+	// MaxHosts stops runaway scans of huge CDN footprints (0 = no limit).
+	MaxHosts int `json:"max_hosts"`
 }
 
 // Default returns the built-in defaults.
@@ -44,6 +62,9 @@ func Default() Config {
 		DNSTimeout:        Duration(5 * time.Second),
 		BruteForce:        true,
 		IncludeUnresolved: true,
+		PortScan:          true,
+		Ports:             "top1000",
+		MaxHosts:          256,
 	}
 }
 
@@ -61,6 +82,18 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+// Key returns the API key for a source, from the config or the environment.
+func (c Config) Key(source string) string {
+	if k := c.APIKeys[source]; k != "" {
+		return k
+	}
+	env := map[string]string{"alienvault": "OTX_API_KEY"}[source]
+	if env != "" {
+		return os.Getenv(env)
+	}
+	return ""
 }
 
 // Duration is a time.Duration that reads and writes as "30s" in JSON.

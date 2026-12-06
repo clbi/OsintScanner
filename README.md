@@ -11,8 +11,8 @@ postkvantsäker, och skriver en HTML-rapport som jämförs mot tidigare körning
 | Steg | Innehåll | Status |
 |---|---|---|
 | 1 | Subdomäner från öppna källor, DNS-verifiering, färdiga binärer | ✅ |
-| 2 | Portskanning (top-1000, försiktig/aggressiv) | Pågår |
-| 3 | Krypto och postkvant (TLS, SSH, VPN) | Planerad |
+| 2 | Portskanning (top-1000, försiktig/aggressiv) | ✅ |
+| 3 | Krypto och postkvant (TLS, SSH, VPN) | Pågår |
 | 4 | HTML-rapport med jämförelse mot tidigare körningar | Planerad |
 
 ## Installation
@@ -54,19 +54,41 @@ Resultatet sparas som `osintscanner-results/<domän>_<tid>.json`.
 | `-wordlist FIL` | Egen lista med namn att gissa |
 | `-only-resolved` | Ta bara med namn som går att slå upp |
 | `-q` | Ingen löpande utskrift |
+| `-ports top1000` | Portar: `top1000` (standard), `all` eller t.ex. `22,80,443,8000-8100` |
+| `-aggressive` | Snabb och högljudd portskanning (standard är försiktig) |
+| `-rate N` | Max nya anslutningar per sekund |
+| `-port-workers N` | Antal samtidiga anslutningsförsök |
+| `-port-timeout 2s` | Timeout per port |
+| `-ipv6` | Skanna även IPv6-adresser |
+| `-max-hosts N` | Max antal IP-adresser att portskanna (standard 256, 0 = obegränsat) |
+| `-no-portscan` | Hoppa över portskanningen |
 
 Flaggor går före konfigfilen, som går före standardvärdena.
 
+## Portskanning
+
+Skannern använder vanliga TCP-anslutningar, så den kräver varken nmap,
+masscan eller administratörsrättigheter. Varje unik IP-adress skannas en gång,
+och resultatet visar vilka subdomäner som pekar dit.
+
+| Läge | Samtidiga | Per IP | Takt | Timeout | Omförsök |
+|---|---|---|---|---|---|
+| Försiktig (standard) | 200 | 64 | 300/s | 1,5 s | 1 |
+| Aggressiv (`-aggressive`) | 1000 | 300 | obegränsad | 1 s | 0 |
+
+För öppna portar läses en kort banner (t.ex. `SSH-2.0-OpenSSH_9.6`) som används
+för att känna igen tjänsten.
+
 ## OSINT-källor
 
-Alla är gratis och kräver ingen API-nyckel.
+Alla är gratis. Bara AlienVault kräver en (gratis) nyckel.
 
 | Källa | Typ |
 |---|---|
 | `crtsh` | Certificate Transparency (crt.sh) |
 | `certspotter` | Certificate Transparency (SSLMate Cert Spotter) |
 | `hackertarget` | Passiv DNS |
-| `alienvault` | Passiv DNS (AlienVault OTX) |
+| `alienvault` | Passiv DNS (AlienVault OTX). Kräver en gratis nyckel: sätt `OTX_API_KEY`, annars hoppas den över |
 | `anubis` | Subdomändatabas |
 | `wayback` | Arkiverade URL:er (Wayback Machine) |
 | `urlscan` | Publika urlscan.io-skanningar |

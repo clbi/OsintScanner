@@ -2,6 +2,7 @@ package osint
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -103,7 +104,9 @@ func TestRunMergesSources(t *testing.T) {
 		URLScan{BaseURL: srv.URL + "/urlscan"},
 		CrtSh{BaseURL: srv.URL + "/missing"}, // fails, must not stop others
 	}
-	f := Run(context.Background(), NewClient(5*time.Second, "test"), "example.com", srcs)
+	c := NewClient(5*time.Second, "test")
+	c.Keys = map[string]string{"alienvault": "k"}
+	f := Run(context.Background(), c, "example.com", srcs)
 
 	var got []string
 	for h := range f.Hosts {
@@ -137,5 +140,25 @@ func TestHackerTargetQuota(t *testing.T) {
 	_, err := HackerTarget{BaseURL: srv.URL}.Enumerate(context.Background(), NewClient(time.Second, "t"), "example.com")
 	if err == nil {
 		t.Fatal("expected quota error")
+	}
+}
+
+func TestAlienVaultSkipsWithoutKey(t *testing.T) {
+	_, err := AlienVault{BaseURL: "http://unused"}.Enumerate(context.Background(), NewClient(time.Second, "t"), "example.com")
+	var skip ErrSkipped
+	if !errors.As(err, &skip) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestHTMLErrorIsShortened(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(403)
+		w.Write([]byte("<!DOCTYPE html><html>cloudflare challenge</html>"))
+	}))
+	defer srv.Close()
+	_, err := NewClient(time.Second, "t").Get(context.Background(), srv.URL)
+	if err == nil || !strings.Contains(err.Error(), "HTML page returned") {
+		t.Fatalf("err = %v", err)
 	}
 }
