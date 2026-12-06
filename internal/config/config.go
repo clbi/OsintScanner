@@ -58,6 +58,9 @@ type Config struct {
 	VPNProbes bool `json:"vpn_probes"`
 	// CryptoTimeout is the timeout per crypto handshake.
 	CryptoTimeout Duration `json:"crypto_timeout,omitempty"`
+
+	// NetOwner looks up who owns each IP's network (RDAP and ASN).
+	NetOwner bool `json:"net_owner"`
 }
 
 // Default returns the built-in defaults.
@@ -76,6 +79,7 @@ func Default() Config {
 		CryptoScan:        true,
 		VPNProbes:         true,
 		CryptoTimeout:     Duration(6 * time.Second),
+		NetOwner:          true,
 	}
 }
 

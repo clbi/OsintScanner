@@ -14,6 +14,7 @@ postkvantsäker, och skriver en HTML-rapport som jämförs mot tidigare körning
 | 2 | Portskanning (top-1000, försiktig/aggressiv) | ✅ |
 | 3 | Krypto och postkvant (TLS, SSH, VPN) | ✅ |
 | 4 | HTML-rapport med jämförelse mot tidigare körningar | ✅ |
+| 5 | Nätägare per IP (RDAP, ASN) | ✅ |
 
 ## Installation
 
@@ -71,6 +72,7 @@ data med `osintscanner report osintscanner-results/<fil>.json`.
 | `-no-crypto` | Hoppa över krypto- och postkvantkontrollen |
 | `-no-vpn` | Hoppa över UDP-proberna för VPN (IKEv2, OpenVPN) och SSL-VPN-igenkänning |
 | `-crypto-timeout 6s` | Timeout per handskakning |
+| `-no-owner` | Slå inte upp vem som äger nätet varje IP-adress ligger i |
 
 Flaggor går före konfigfilen, som går före standardvärdena.
 
@@ -98,6 +100,8 @@ En enda HTML-fil utan externa beroenden, med ljust och mörkt läge:
 - Postkvantstatus nu och per körning
 - Förändringar sedan förra körningen: nya och försvunna subdomäner, nya och stängda portar, ändrad krypto (bättre ▲ eller sämre ▼)
 - Sökbar och filtrerbar tabell över alla tjänster; klicka på en rad för TLS-, certifikat-, SSH- eller IKE-detaljer och råd
+- Nätägare: vem som äger nätet varje IP-adress ligger i, med AS, nät och abuse-kontakt
+- Förändringar i nätägare: adresser som bytt ägare samt nya och försvunna ägare
 - Subdomäner, källornas resultat och historik
 
 ## OSINT-källor
@@ -116,6 +120,15 @@ Alla är gratis. Bara AlienVault kräver en (gratis) nyckel.
 | `dns-guess` | Gissning av vanliga namn mot DNS, med wildcard-filtrering |
 
 En källa som är nere eller har slut på kvot stoppar inte de andra; felet syns i resultatet.
+
+## Nätägare
+
+För varje IP-adress som subdomänerna pekar på tas reda på vem som äger nätet:
+
+- **RDAP** (registrens efterföljare till WHOIS, via IANA:s förteckning över vilket register som ansvarar): nätblock (CIDR), nätnamn, organisation som innehar blocket, land, register (RIPE, ARIN, APNIC, LACNIC, AFRINIC) och abuse-kontakt.
+- **Team Cymru IP-till-ASN** (över DNS): vilket AS som annonserar adressen, AS-namnet och BGP-prefixet.
+
+Uppslagen cachas per nätblock, BGP-prefix och AS, så många adresser i samma nät kostar ett uppslag. Uppslagen är passiva och rör inte målet. Stäng av med `-no-owner`.
 
 ## Krypto och postkvant
 

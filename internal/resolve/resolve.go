@@ -90,6 +90,14 @@ func (r *Resolver) Lookup(ctx context.Context, name string) Answer {
 	return a
 }
 
+// LookupTXT returns the TXT records of name, using the same DNS server as
+// the other lookups.
+func (r *Resolver) LookupTXT(ctx context.Context, name string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	defer cancel()
+	return r.r.LookupTXT(ctx, name)
+}
+
 // LookupAll resolves many names in parallel and returns answers keyed by name.
 func (r *Resolver) LookupAll(ctx context.Context, names []string) map[string]Answer {
 	out := make(map[string]Answer, len(names))
