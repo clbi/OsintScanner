@@ -1,0 +1,278 @@
+// Package report compares scan runs and renders the HTML report.
+package report
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/clbi/OsintScanner/internal/model"
+)
+
+// LoadHistory reads every saved run for target in dir, oldest first.
+// Files that are not scan results, or belong to other targets, are skipped.
+func LoadHistory(dir, target string) ([]*model.Result, error) {
+	matches, err := filepath.Glob(filepath.Join(dir, "*.json"))
+	if err != nil {
+		return nil, err
+	}
+	var runs []*model.Result
+	for _, m := range matches {
+		r, err := LoadResult(m)
+		if err != nil || r.Target != target {
+			continue
+		}
+		runs = append(runs, r)
+	}
+	sort.Slice(runs, func(i, j int) bool { return runs[i].StartedAt.Before(runs[j].StartedAt) })
+	return runs, nil
+}
+
+// LoadResult reads one JSON result file.
+func LoadResult(path string) (*model.Result, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var r model.Result
+	if err := json.Unmarshal(b, &r); err != nil {
+		return nil, err
+	}
+	if r.Tool != "osintscanner" || r.Target == "" {
+		return nil, fmt.Errorf("%s: not an osintscanner result", path)
+	}
+	return &r, nil
+}
+
+// Diff lists what changed between two runs.
+type Diff struct {
+	PreviousAt        string         `json:"previous_at"`
+	NewSubdomains     []string       `json:"new_subdomains"`
+	RemovedSubdomains []string       `json:"removed_subdomains"`
+	NewPorts          []PortRef      `json:"new_ports"`
+	ClosedPorts       []PortRef      `json:"closed_ports"`
+	CryptoChanges     []CryptoChange `json:"crypto_changes"`
+	// SettingsChanged warns that the runs used different scan settings, so
+	// some differences may come from that rather than from the target.
+	SettingsChanged []string `json:"settings_changed,omitempty"`
+}
+
+// Empty reports whether nothing changed.
+func (d *Diff) Empty() bool {
+	return len(d.NewSubdomains)+len(d.RemovedSubdomains)+len(d.NewPorts)+len(d.ClosedPorts)+len(d.CryptoChanges) == 0
+}
+
+// PortRef names one service.
+type PortRef struct {
+	IP       string   `json:"ip"`
+	Port     int      `json:"port"`
+	Protocol string   `json:"protocol"`
+	Service  string   `json:"service"`
+	Names    []string `json:"names,omitempty"`
+}
+
+// Key identifies a service across runs.
+func (p PortRef) Key() string { return p.IP + "/" + p.Protocol + "/" + strconv.Itoa(p.Port) }
+
+// CryptoChange is a service whose crypto changed.
+type CryptoChange struct {
+	PortRef
+	Before   string `json:"before"`
+	After    string `json:"after"`
+	BeforePQ string `json:"before_pq"`
+	AfterPQ  string `json:"after_pq"`
+	// Better is +1 when PQ status improved, -1 when it got worse, 0 otherwise.
+	Better int `json:"better"`
+}
+
+var pqRank = map[string]int{model.PQVulnerable: 0, model.PQUnknown: 1, model.PQHybrid: 2, model.PQSafe: 3}
+
+// Compare lists what changed from prev to cur.
+func Compare(prev, cur *model.Result) *Diff {
+	d := &Diff{PreviousAt: prev.StartedAt.Format("2006-01-02 15:04 MST")}
+
+	live := func(r *model.Result) map[string]bool {
+		m := map[string]bool{}
+		for _, s := range r.Subdomains {
+			if s.Resolved {
+				m[s.Name] = true
+			}
+		}
+		return m
+	}
+	a, b := live(prev), live(cur)
+	for n := range b {
+		if !a[n] {
+			d.NewSubdomains = append(d.NewSubdomains, n)
+		}
+	}
+	for n := range a {
+		if !b[n] {
+			d.RemovedSubdomains = append(d.RemovedSubdomains, n)
+		}
+	}
+	sort.Strings(d.NewSubdomains)
+	sort.Strings(d.RemovedSubdomains)
+
+	pa, pb := ports(prev), ports(cur)
+	for k, p := range pb {
+		old, ok := pa[k]
+		if !ok {
+			d.NewPorts = append(d.NewPorts, p.ref)
+			continue
+		}
+		bs, as := cryptoSig(old.port.Crypto), cryptoSig(p.port.Crypto)
+		bpq, apq := pqOf(old.port.Crypto), pqOf(p.port.Crypto)
+		if bs != as || bpq != apq {
+			c := CryptoChange{PortRef: p.ref, Before: bs, After: as, BeforePQ: bpq, AfterPQ: apq}
+			switch {
+			case pqRank[apq] > pqRank[bpq]:
+				c.Better = 1
+			case pqRank[apq] < pqRank[bpq]:
+				c.Better = -1
+			}
+			d.CryptoChanges = append(d.CryptoChanges, c)
+		}
+	}
+	// Ports only count as closed if the new run scanned that IP and port.
+	scanned := map[string]bool{}
+	for _, h := range cur.Hosts {
+		scanned[h.IP] = true
+	}
+	for k, p := range pa {
+		if _, ok := pb[k]; !ok && scanned[p.ref.IP] && sameScope(prev, cur, p.ref) {
+			d.ClosedPorts = append(d.ClosedPorts, p.ref)
+		}
+	}
+	sortRefs(d.NewPorts)
+	sortRefs(d.ClosedPorts)
+	sort.Slice(d.CryptoChanges, func(i, j int) bool { return d.CryptoChanges[i].Key() < d.CryptoChanges[j].Key() })
+
+	po, co := prev.Options, cur.Options
+	if po.Ports != co.Ports || po.PortCount != co.PortCount {
+		d.SettingsChanged = append(d.SettingsChanged, fmt.Sprintf("ports %q → %q", po.Ports, co.Ports))
+	}
+	if po.VPNProbes != co.VPNProbes {
+		d.SettingsChanged = append(d.SettingsChanged, "VPN probes on/off")
+	}
+	if po.CryptoScan != co.CryptoScan {
+		d.SettingsChanged = append(d.SettingsChanged, "crypto checks on/off")
+	}
+	return d
+}
+
+// sameScope reports whether cur would have found the port if it were open.
+func sameScope(prev, cur *model.Result, p PortRef) bool {
+	if p.Protocol == "udp" {
+		return cur.Options.VPNProbes
+	}
+	if !cur.Options.PortScan {
+		return false
+	}
+	if cur.Options.Ports == prev.Options.Ports {
+		return true
+	}
+	return false
+}
+
+type portEntry struct {
+	ref  PortRef
+	port model.Port
+}
+
+func ports(r *model.Result) map[string]portEntry {
+	m := map[string]portEntry{}
+	for _, h := range r.Hosts {
+		for _, p := range h.Ports {
+			ref := PortRef{IP: h.IP, Port: p.Port, Protocol: p.Protocol, Service: p.Service, Names: h.Names}
+			m[ref.Key()] = portEntry{ref, p}
+		}
+	}
+	return m
+}
+
+func sortRefs(r []PortRef) {
+	sort.Slice(r, func(i, j int) bool {
+		if r[i].IP != r[j].IP {
+			return r[i].IP < r[j].IP
+		}
+		return r[i].Port < r[j].Port
+	})
+}
+
+func pqOf(c *model.Crypto) string {
+	if c == nil {
+		return ""
+	}
+	return c.PQStatus
+}
+
+// cryptoSig is the part of the crypto that matters for change detection.
+func cryptoSig(c *model.Crypto) string {
+	if c == nil {
+		return ""
+	}
+	switch {
+	case c.TLS != nil:
+		t := c.TLS
+		parts := []string{t.Version, t.KeyExchange, t.Cipher}
+		if len(t.PQGroups) > 0 {
+			parts = append(parts, "PQ "+strings.Join(t.PQGroups, "/"))
+		}
+		if len(t.LegacyVersions) > 0 {
+			parts = append(parts, "also "+strings.Join(t.LegacyVersions, "/"))
+		}
+		return strings.Join(parts, " · ")
+	case c.SSH != nil:
+		return c.SSH.Banner + " · PQ " + strings.Join(c.SSH.PQKex, "/")
+	case c.IKE != nil:
+		i := c.IKE
+		parts := []string{i.Encryption, i.DHGroup}
+		if i.AdditionalKE != "" {
+			parts = append(parts, "+ "+i.AdditionalKE)
+		}
+		if i.Notify != "" {
+			parts = append(parts, i.Notify)
+		}
+		return strings.Join(parts, " · ")
+	}
+	return c.Summary
+}
+
+// Point is one run in the trend series.
+type Point struct {
+	At         string         `json:"at"`
+	File       string         `json:"file,omitempty"`
+	Subdomains int            `json:"subdomains"`
+	Live       int            `json:"live"`
+	IPs        int            `json:"ips"`
+	OpenPorts  int            `json:"open_ports"`
+	PQ         map[string]int `json:"pq"`
+}
+
+// Trend summarises each run for the history chart.
+func Trend(runs []*model.Result) []Point {
+	var out []Point
+	for _, r := range runs {
+		p := Point{At: r.StartedAt.Format("2006-01-02 15:04"), PQ: map[string]int{}, IPs: len(r.Hosts), Subdomains: len(r.Subdomains)}
+		for _, s := range r.Subdomains {
+			if s.Resolved {
+				p.Live++
+			}
+		}
+		for _, h := range r.Hosts {
+			p.OpenPorts += len(h.Ports)
+			for _, pt := range h.Ports {
+				if pt.Crypto != nil {
+					p.PQ[pt.Crypto.PQStatus]++
+				}
+			}
+		}
+		out = append(out, p)
+	}
+	return out
+}
