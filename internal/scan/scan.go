@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -56,10 +57,20 @@ func Run(ctx context.Context, cfg config.Config, domain, version string, log Log
 	// 1. Passive sources.
 	log("Querying %d OSINT sources for %s ...", len(sources), domain)
 	client := osint.NewClient(cfg.HTTPTimeout.D(), cfg.UserAgent)
+	client.Keys = map[string]string{}
+	for _, src := range sources {
+		if k := cfg.Key(src.Name()); k != "" {
+			client.Keys[src.Name()] = k
+		}
+	}
 	found := osint.Run(ctx, client, domain, sources)
 	for _, st := range found.Stats {
 		s := model.SourceStat{Name: st.Name, Found: st.Found, Duration: st.Duration.Round(time.Millisecond).String()}
-		if st.Err != nil {
+		var skip osint.ErrSkipped
+		if errors.As(st.Err, &skip) {
+			s.Skipped = skip.Reason
+			log("  %-13s skipped: %s", st.Name, skip.Reason)
+		} else if st.Err != nil {
 			s.Error = st.Err.Error()
 			log("  %-13s error: %v", st.Name, st.Err)
 		} else {

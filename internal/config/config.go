@@ -19,6 +19,9 @@ type Config struct {
 	HTTPTimeout Duration `json:"http_timeout"`
 	// UserAgent is sent to OSINT sources.
 	UserAgent string `json:"user_agent"`
+	// APIKeys holds optional free API keys by source name, e.g.
+	// {"alienvault": "..."}. OTX_API_KEY in the environment also works.
+	APIKeys map[string]string `json:"api_keys,omitempty"`
 
 	// Resolver is an optional DNS server ("1.1.1.1" or "1.1.1.1:53").
 	Resolver string `json:"resolver"`
@@ -79,6 +82,18 @@ func Load(path string) (Config, error) {
 		return cfg, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+// Key returns the API key for a source, from the config or the environment.
+func (c Config) Key(source string) string {
+	if k := c.APIKeys[source]; k != "" {
+		return k
+	}
+	env := map[string]string{"alienvault": "OTX_API_KEY"}[source]
+	if env != "" {
+		return os.Getenv(env)
+	}
+	return ""
 }
 
 // Duration is a time.Duration that reads and writes as "30s" in JSON.

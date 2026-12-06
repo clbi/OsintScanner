@@ -21,12 +21,20 @@ type Source interface {
 	Enumerate(ctx context.Context, c *Client, domain string) ([]string, error)
 }
 
+// ErrSkipped marks a source that did not run, for example because it needs
+// a free API key that is not configured.
+type ErrSkipped struct{ Reason string }
+
+func (e ErrSkipped) Error() string { return "skipped: " + e.Reason }
+
 // Client wraps an http.Client with a user agent and a size limit so that a
 // misbehaving source cannot exhaust memory.
 type Client struct {
 	HTTP      *http.Client
 	UserAgent string
 	MaxBody   int64
+	// Keys holds optional free API keys by source name.
+	Keys map[string]string
 }
 
 // NewClient returns a Client with sane defaults.
@@ -40,9 +48,17 @@ func NewClient(timeout time.Duration, userAgent string) *Client {
 
 // Get fetches url and returns its body. Non-2xx answers are errors.
 func (c *Client) Get(ctx context.Context, url string) ([]byte, error) {
+	return c.GetWithHeaders(ctx, url, nil)
+}
+
+// GetWithHeaders is Get with extra request headers.
+func (c *Client) GetWithHeaders(ctx context.Context, url string, headers map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	req.Header.Set("User-Agent", c.UserAgent)
 	req.Header.Set("Accept", "application/json, text/plain, */*")
@@ -57,6 +73,9 @@ func (c *Client) Get(ctx context.Context, url string) ([]byte, error) {
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		snippet := strings.TrimSpace(string(body))
+		if strings.HasPrefix(strings.ToLower(snippet), "<!doctype") || strings.HasPrefix(strings.ToLower(snippet), "<html") {
+			snippet = "blocked or unavailable (HTML page returned)"
+		}
 		if len(snippet) > 120 {
 			snippet = snippet[:120] + "..."
 		}

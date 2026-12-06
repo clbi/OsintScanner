@@ -81,14 +81,14 @@ för att känna igen tjänsten.
 
 ## OSINT-källor
 
-Alla är gratis och kräver ingen API-nyckel.
+Alla är gratis. Bara AlienVault kräver en (gratis) nyckel.
 
 | Källa | Typ |
 |---|---|
 | `crtsh` | Certificate Transparency (crt.sh) |
 | `certspotter` | Certificate Transparency (SSLMate Cert Spotter) |
 | `hackertarget` | Passiv DNS |
-| `alienvault` | Passiv DNS (AlienVault OTX) |
+| `alienvault` | Passiv DNS (AlienVault OTX). Kräver en gratis nyckel: sätt `OTX_API_KEY`, annars hoppas den över |
 | `anubis` | Subdomändatabas |
 | `wayback` | Arkiverade URL:er (Wayback Machine) |
 | `urlscan` | Publika urlscan.io-skanningar |

@@ -30,3 +30,7 @@ jobs:
       - name: Live smoke scan (informational)
         continue-on-error: true
         run: go run ./cmd/osintscanner scan example.com -o /tmp/out --http-timeout 45s
+      # scanme.nmap.org is a host the Nmap project explicitly permits scanning.
+      - name: Live port scan of scanme.nmap.org (informational)
+        continue-on-error: true
+        run: go run ./cmd/osintscanner scan scanme.nmap.org -o /tmp/out2 -no-brute -ports 21,22,80,443,9929,31337

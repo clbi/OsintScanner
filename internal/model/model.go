@@ -59,6 +59,7 @@ type SourceStat struct {
 	Name     string `json:"name"`
 	Found    int    `json:"found"`
 	Error    string `json:"error,omitempty"`
+	Skipped  string `json:"skipped,omitempty"`
 	Duration string `json:"duration"`
 }
 
