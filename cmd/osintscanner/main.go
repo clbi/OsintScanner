@@ -74,6 +74,14 @@ func runScan(args []string) int {
 		onlyLive    = fs.Bool("only-resolved", false, "drop names that do not resolve")
 		httpTimeout = fs.Duration("http-timeout", 0, "timeout per OSINT request")
 		quiet       = fs.Bool("q", false, "no progress output")
+		noPorts     = fs.Bool("no-portscan", false, "skip the port scan")
+		ports       = fs.String("ports", "", `ports to scan: "top1000" (default), "all" or e.g. "22,80,443,8000-8100"`)
+		aggressive  = fs.Bool("aggressive", false, "fast, loud port scan (default is polite)")
+		portWorkers = fs.Int("port-workers", 0, "parallel connection attempts (overrides mode)")
+		portTimeout = fs.Duration("port-timeout", 0, "connect timeout per port (overrides mode)")
+		portRate    = fs.Int("rate", 0, "max new connections per second (overrides mode)")
+		ipv6        = fs.Bool("ipv6", false, "also port scan IPv6 addresses")
+		maxHosts    = fs.Int("max-hosts", -1, "max IPs to port scan, 0 = no limit (default 256)")
 	)
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: osintscanner scan [flags] <domain>")
@@ -113,6 +121,22 @@ func runScan(args []string) int {
 			cfg.IncludeUnresolved = !*onlyLive
 		case "http-timeout":
 			cfg.HTTPTimeout = config.Duration(*httpTimeout)
+		case "no-portscan":
+			cfg.PortScan = !*noPorts
+		case "ports":
+			cfg.Ports = *ports
+		case "aggressive":
+			cfg.Aggressive = *aggressive
+		case "port-workers":
+			cfg.PortWorkers = *portWorkers
+		case "port-timeout":
+			cfg.PortTimeout = config.Duration(*portTimeout)
+		case "rate":
+			cfg.PortRate = *portRate
+		case "ipv6":
+			cfg.IPv6 = *ipv6
+		case "max-hosts":
+			cfg.MaxHosts = *maxHosts
 		}
 	})
 
@@ -146,8 +170,12 @@ func runScan(args []string) int {
 			live++
 		}
 	}
-	log("Done in %s: %d names, %d resolve. Saved %s",
-		time.Since(start).Round(time.Second), len(res.Subdomains), live, path)
+	open := 0
+	for _, h := range res.Hosts {
+		open += len(h.Ports)
+	}
+	log("Done in %s: %d names, %d resolve, %d IPs scanned, %d open ports. Saved %s",
+		time.Since(start).Round(time.Second), len(res.Subdomains), live, len(res.Hosts), open, path)
 	if err != nil {
 		return 130
 	}
@@ -157,7 +185,10 @@ func runScan(args []string) int {
 // splitArgs separates flags from positional arguments so that flags may come
 // after the domain. A flag's value is kept with it when it is a separate word.
 func splitArgs(args []string) (flags, pos []string) {
-	boolFlags := map[string]bool{"no-brute": true, "only-resolved": true, "q": true, "h": true, "help": true}
+	boolFlags := map[string]bool{
+		"no-brute": true, "only-resolved": true, "q": true, "h": true, "help": true,
+		"no-portscan": true, "aggressive": true, "ipv6": true,
+	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {

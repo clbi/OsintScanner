@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -16,6 +17,7 @@ import (
 	"github.com/clbi/OsintScanner/internal/config"
 	"github.com/clbi/OsintScanner/internal/model"
 	"github.com/clbi/OsintScanner/internal/osint"
+	"github.com/clbi/OsintScanner/internal/portscan"
 	"github.com/clbi/OsintScanner/internal/resolve"
 )
 
@@ -122,8 +124,116 @@ func Run(ctx context.Context, cfg config.Config, domain, version string, log Log
 	sort.Slice(res.Subdomains, func(i, j int) bool {
 		return hostLess(res.Subdomains[i].Name, res.Subdomains[j].Name)
 	})
+
+	// 3. Port scan every unique IP.
+	if cfg.PortScan && ctx.Err() == nil {
+		if err := portStage(ctx, cfg, res, log); err != nil {
+			return nil, err
+		}
+	}
+
 	res.FinishedAt = time.Now().UTC()
 	return res, ctx.Err()
+}
+
+// portStage scans the IPs of all resolved subdomains and stores open ports.
+func portStage(ctx context.Context, cfg config.Config, res *model.Result, log Logger) error {
+	ports, err := portscan.ParsePorts(cfg.Ports)
+	if err != nil {
+		return err
+	}
+	opts := portscan.Polite()
+	if cfg.Aggressive {
+		opts = portscan.Aggressive()
+	}
+	if cfg.PortWorkers > 0 {
+		opts.Workers = cfg.PortWorkers
+	}
+	if cfg.PortTimeout > 0 {
+		opts.Timeout = cfg.PortTimeout.D()
+	}
+	if cfg.PortRate > 0 {
+		opts.Rate = cfg.PortRate
+	}
+	res.Options.PortScan = true
+	res.Options.Aggressive = cfg.Aggressive
+	res.Options.Ports = cfg.Ports
+	res.Options.PortCount = len(ports)
+
+	names := ipNames(res.Subdomains, cfg.IPv6)
+	ips := make([]string, 0, len(names))
+	for ip := range names {
+		ips = append(ips, ip)
+	}
+	sort.Slice(ips, func(i, j int) bool { return ipLess(ips[i], ips[j]) })
+	if cfg.MaxHosts > 0 && len(ips) > cfg.MaxHosts {
+		log("Limiting port scan to %d of %d IPs (raise with -max-hosts)", cfg.MaxHosts, len(ips))
+		ips = ips[:cfg.MaxHosts]
+	}
+	if len(ips) == 0 {
+		log("No addresses to port scan")
+		return nil
+	}
+
+	mode := "polite"
+	if cfg.Aggressive {
+		mode = "aggressive"
+	}
+	log("Port scanning %d IPs x %d ports (%s mode) ...", len(ips), len(ports), mode)
+	total := len(ips) * len(ports)
+	step := total / 10
+	if step < 1 {
+		step = 1
+	}
+	start := time.Now()
+	hosts := portscan.New(opts).Scan(ctx, ips, ports, func(done, total int) {
+		if done%step == 0 || done == total {
+			log("  %3d%%  %d/%d probes, %s", done*100/total, done, total, time.Since(start).Round(time.Second))
+		}
+	})
+
+	open := 0
+	for _, h := range hosts {
+		mh := model.Host{IP: h.IP, Names: names[h.IP], Filtered: h.Filtered, Ports: []model.Port{}}
+		for _, p := range h.Ports {
+			mh.Ports = append(mh.Ports, model.Port{Port: p.Port, Protocol: "tcp", Service: p.Service, Banner: p.Banner})
+		}
+		open += len(mh.Ports)
+		res.Hosts = append(res.Hosts, mh)
+	}
+	log("Found %d open ports", open)
+	return nil
+}
+
+// ipNames maps each IP to the sorted names that resolve to it.
+func ipNames(subs []model.Subdomain, ipv6 bool) map[string][]string {
+	out := map[string][]string{}
+	for _, s := range subs {
+		for _, ip := range s.IPs {
+			parsed := net.ParseIP(ip)
+			if parsed == nil || (!ipv6 && parsed.To4() == nil) {
+				continue
+			}
+			out[ip] = append(out[ip], s.Name)
+		}
+	}
+	for ip := range out {
+		sort.Strings(out[ip])
+	}
+	return out
+}
+
+// ipLess orders IPv4 before IPv6 and numerically within each.
+func ipLess(a, b string) bool {
+	pa, pb := net.ParseIP(a), net.ParseIP(b)
+	a4, b4 := pa.To4(), pb.To4()
+	if (a4 == nil) != (b4 == nil) {
+		return a4 != nil
+	}
+	if a4 != nil {
+		return string(a4) < string(b4)
+	}
+	return string(pa.To16()) < string(pb.To16())
 }
 
 // WriteJSON saves the result in dir and returns the file path. The name holds
