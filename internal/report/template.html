@@ -48,6 +48,8 @@ h2 { font-size: 16px; margin: 0 0 4px; }
 .kpi svg { display: block; margin-top: 8px; width: 100%; height: 36px; overflow: visible; }
 .pqgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
 @media (max-width: 860px) { .pqgrid { grid-template-columns: 1fr; } }
+.pqh { font-size: 14px; margin: 0 0 4px; }
+.pqpart { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .stack { display: flex; height: 18px; gap: 2px; border-radius: 4px; overflow: hidden; margin: 8px 0 12px; }
 .stack div { min-width: 3px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
@@ -137,11 +139,12 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 32px; color: var(--i
 
   <section class="card">
     <h2>Postkvantsäkerhet</h2>
-    <p class="sub">Hur varje tjänst står sig mot en framtida kvantdator. <b>Hybrid</b> betyder postkvant-nyckelutbyte (ML-KEM) med klassisk autentisering, vilket skyddar inspelad trafik.</p>
+    <p class="sub">Kontrollen görs i två delar för varje tjänst. <b>1. Nyckelutbyte:</b> stöder tjänsten ett postkvant-nyckelutbyte (PQC-cipher), t.ex. X25519MLKEM768? Det skyddar trafik som spelas in i dag mot att dekrypteras av en framtida kvantdator. <b>2. Certifikat:</b> är serverns certifikat (för SSH: värdnyckeln) postkvant, t.ex. ML-DSA eller SLH-DSA? Det skyddar mot att någon utger sig för att vara servern när kvantdatorer finns. Publika CA:er utfärdar ännu inte PQC-certifikat, så klassiskt är normalt i dag.</p>
     <div class="pqgrid">
-      <div id="pqnow"></div>
-      <div id="pqtrend" class="chart"></div>
+      <div><h3 class="pqh">1. Stöds PQC-nyckelutbyte?</h3><div id="pqkex"></div><div id="pqkextrend" class="chart"></div></div>
+      <div><h3 class="pqh">2. Är servercertifikatet PQC?</h3><div id="pqcert"></div><div id="pqcerttrend" class="chart"></div></div>
     </div>
+    <div id="pqtop"></div>
   </section>
 
   <section class="card">
@@ -165,7 +168,7 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 32px; color: var(--i
         <div id="chips"></div>
       </div>
       <div class="tablewrap"><table id="svc"><thead><tr>
-        <th data-k="pq">Status</th><th data-k="host">Värd</th><th data-k="port">Port</th>
+        <th data-k="kex" title="Stöds postkvant-nyckelutbyte (PQC-cipher)?">Nyckelutbyte</th><th data-k="cert" title="Är servercertifikatet (SSH: värdnyckeln) postkvant?">Certifikat</th><th data-k="host">Värd</th><th data-k="port">Port</th>
         <th data-k="service">Tjänst</th><th data-k="crypto">Krypto</th><th data-k="issues">Problem</th>
       </tr></thead><tbody></tbody></table></div>
     </div>
@@ -199,7 +202,7 @@ footer { max-width: 1280px; margin: 0 auto; padding: 0 24px 32px; color: var(--i
       <div class="tablewrap"><table id="srcs"><thead><tr><th>Källa</th><th>Hittade</th><th>Tid</th><th>Resultat</th></tr></thead><tbody></tbody></table></div>
     </div>
     <div id="tab-history" hidden>
-      <div class="tablewrap"><table id="hist"><thead><tr><th>Körning</th><th>Subdomäner</th><th>Svarar</th><th>IP</th><th>Öppna portar</th><th>Nätägare</th><th>Säker</th><th>Hybrid</th><th>Sårbar</th><th>DNS-problem</th></tr></thead><tbody></tbody></table></div>
+      <div class="tablewrap"><table id="hist"><thead><tr><th>Körning</th><th>Subdomäner</th><th>Svarar</th><th>IP</th><th>Öppna portar</th><th>Nätägare</th><th>PQC-nyckelutbyte</th><th>Utan PQC-nyckelutbyte</th><th>PQC-certifikat</th><th>DNS-problem</th></tr></thead><tbody></tbody></table></div>
     </div>
   </section>
 </main>
@@ -247,6 +250,23 @@ const PQ = {
   none:       { label: "Ingen krypto", icon: "–", color: "var(--unknown)" },
 };
 const ORDER = ["vulnerable", "hybrid", "safe", "unknown"];
+// The two parts of the PQ check.
+const KEX = {
+  yes:     { label: "Stöds",  icon: "✓", color: "var(--good)", cls: "safe" },
+  no:      { label: "Saknas", icon: "✕", color: "var(--crit)", cls: "vulnerable" },
+  unknown: { label: "Okänt",  icon: "?", color: "var(--unknown)", cls: "unknown" },
+};
+const CERT = {
+  yes:     { label: "PQC",        icon: "✓", color: "var(--good)", cls: "safe" },
+  partial: { label: "Delvis PQC", icon: "◐", color: "var(--warn)", cls: "hybrid" },
+  no:      { label: "Klassiskt",  icon: "✕", color: "var(--crit)", cls: "vulnerable" },
+  unknown: { label: "Okänt",      icon: "?", color: "var(--unknown)", cls: "unknown" },
+  none:    { label: "Inget cert", icon: "–", color: "var(--unknown)", cls: "none" },
+};
+const KEX_ORDER = ["no", "yes", "unknown"], CERT_ORDER = ["no", "partial", "yes", "unknown", "none"];
+const partRank = { no: 0, unknown: 1, none: 1, partial: 2, yes: 3, "": 4 };
+const pbadge = (voc, st, title) => { const p = voc[st]; if (!p) return badge("none");
+  return h("span", { class: "badge b-" + p.cls, title: title || null }, h("span", { class: "ic", "aria-hidden": "true" }, p.icon), p.label); };
 const badge = st => { const p = PQ[st] || PQ.none; return h("span", { class: "badge b-" + (PQ[st] ? st : "none") }, h("span", { class: "ic", "aria-hidden": "true" }, p.icon), p.label); };
 
 // ---- tooltip
@@ -269,6 +289,7 @@ for (const host of R.hosts || []) for (const p of host.ports || []) {
   const c = p.crypto;
   services.push({ ip: host.ip, names: host.names || [], port: p.port, proto: p.protocol, service: p.service,
     product: p.product || "", banner: p.banner || "", owner: ownerShort(host.ip), crypto: c, pq: c ? c.pq_status : "none", fp: p.fingerprint || null,
+    pqi: (c && c.pq) || null, kex: c ? ((c.pq && c.pq.kex) || "unknown") : "", cert: c ? ((c.pq && c.pq.cert) || "unknown") : "",
     issues: (c && c.issues) || [] });
 }
 const sevRank = { high: 3, medium: 2, low: 1, info: 0 };
@@ -284,13 +305,13 @@ $("#when").textContent = "Skannad " + fmtDate(R.started_at) + " · tog " +
 // ---- KPIs with sparklines
 const T = D.trend || [];
 const live = (R.subdomains || []).filter(x => x.resolved).length;
-const pqCount = st => services.filter(x => x.pq === st).length;
 const kpis = [
   { label: "Subdomäner som svarar", value: live, sub: (R.subdomains || []).length + " hittade totalt", series: T.map(t => t.live) },
   { label: "IP-adresser", value: (R.hosts || []).length, series: T.map(t => t.ips) },
   { label: "Öppna tjänster", value: services.length, series: T.map(t => t.open_ports) },
   ...(NETS.length ? [{ label: "Nätägare", value: new Set(NETS.map(ownerName).filter(Boolean)).size, sub: NETS.filter(n => !n.error).length + " nät", series: T.map(t => t.owners || 0) }] : []),
-  { label: "Sårbara för kvantdator", value: pqCount("vulnerable"), sub: "av " + services.filter(x => x.crypto).length + " med krypto", series: T.map(t => (t.pq || {}).vulnerable || 0), status: "vulnerable" },
+  { label: "Saknar PQC-nyckelutbyte", value: services.filter(x => x.kex === "no").length, sub: "av " + services.filter(x => x.crypto).length + " med krypto", series: T.map(t => (t.pq_kex || {}).no || 0) },
+  { label: "PQC-certifikat", value: services.filter(x => x.cert === "yes").length, sub: "av " + services.filter(x => x.crypto && x.cert !== "none").length + " med certifikat/värdnyckel", series: T.map(t => (t.pq_cert || {}).yes || 0) },
 ];
 if (R.dns) {
   const di = R.dns.issues || [], sevN = v => di.filter(i => i.severity === v).length;
@@ -324,43 +345,48 @@ function sparkline(vals, labels, name) {
   return svg;
 }
 
-// ---- PQ now: one stacked bar + legend
-(function () {
+// ---- PQ parts now: one stacked bar + legend per part
+function pqDist(sel, voc, order, key, what) {
   const withCrypto = services.filter(x => x.crypto);
-  const box = $("#pqnow");
+  const box = $(sel);
   if (!withCrypto.length) { box.append(h("div", { class: "note" }, "Inga tjänster med krypto hittades i den här körningen.")); return; }
   const total = withCrypto.length;
   box.append(h("div", { class: "meta" }, total + " tjänster med krypto"));
-  const bar = h("div", { class: "stack", role: "img", "aria-label": "Fördelning av postkvantstatus" });
+  const bar = h("div", { class: "stack", role: "img", "aria-label": "Fördelning: " + what });
   const legend = h("div", { class: "legend" });
-  for (const st of ORDER) {
-    const n = withCrypto.filter(x => x.pq === st).length;
+  for (const st of order) {
+    const n = withCrypto.filter(x => x[key] === st).length;
     if (!n) continue;
-    const seg = h("div", { style: `flex:${n};background:${PQ[st].color}` });
-    seg.addEventListener("mousemove", ev => showTip(ev, `${PQ[st].label}: ${n} (${Math.round(n * 100 / total)} %)`));
+    const seg = h("div", { style: `flex:${n};background:${voc[st].color}` });
+    seg.addEventListener("mousemove", ev => showTip(ev, `${voc[st].label}: ${n} (${Math.round(n * 100 / total)} %)`));
     seg.addEventListener("mouseleave", hideTip);
     bar.append(seg);
-    legend.append(h("span", null, h("span", { class: "sw", style: "background:" + PQ[st].color }), PQ[st].icon + " " + PQ[st].label + " ", h("b", null, n)));
+    legend.append(h("span", null, h("span", { class: "sw", style: "background:" + voc[st].color }), voc[st].icon + " " + voc[st].label + " ", h("b", null, n)));
   }
   box.append(bar, legend);
+}
+pqDist("#pqkex", KEX, KEX_ORDER, "kex", "PQC-nyckelutbyte");
+pqDist("#pqcert", CERT, CERT_ORDER, "cert", "PQC-certifikat");
+(function () {
   // Top recommendations: most common high issues.
   const counts = new Map();
-  for (const x of withCrypto) for (const is of x.issues) if (is.severity === "high") counts.set(is.text, (counts.get(is.text) || 0) + 1);
+  for (const x of services) for (const is of x.issues) if (is.severity === "high") counts.set(is.text, (counts.get(is.text) || 0) + 1);
   const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   if (top.length) {
-    box.append(h("h4", { style: "margin:18px 0 6px;font-size:13px" }, "Vanligaste allvarliga problemen"));
-    box.append(h("ul", { class: "issues" }, top.map(([t, n]) => h("li", null, h("span", { class: "sev sev-high" }, n + "×"), t))));
+    $("#pqtop").append(h("h4", { style: "margin:18px 0 6px;font-size:13px" }, "Vanligaste allvarliga problemen"),
+      h("ul", { class: "issues" }, top.map(([t, n]) => h("li", null, h("span", { class: "sev sev-high" }, n + "×"), t))));
   }
 })();
 
-// ---- PQ trend: stacked columns per run
-(function () {
-  const box = $("#pqtrend");
-  if (T.length < 2) { box.append(h("div", { class: "note" }, "Trenden visas när det finns minst två körningar av " + R.target + " i samma katalog.")); return; }
-  const W = 560, H = 220, L = 32, B = 28, top = 10;
-  const totals = T.map(t => ORDER.reduce((a, st) => a + ((t.pq || {})[st] || 0), 0));
+// ---- PQ parts trend: stacked columns per run
+function pqTrend(sel, voc, order, tkey, what) {
+  const box = $(sel);
+  if (T.length < 2) { box.append(h("div", { class: "note", style: "margin-top:12px" }, "Trenden visas när det finns minst två körningar av " + R.target + " i samma katalog.")); return; }
+  const W = 560, H = 180, L = 32, B = 28, top = 10;
+  const val = t => t[tkey] || {};
+  const totals = T.map(t => order.reduce((a, st) => a + (val(t)[st] || 0), 0));
   const max = Math.max(1, ...totals);
-  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Postkvantstatus per körning" });
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what + " per körning", style: "height:180px;margin-top:12px" });
   const yv = v => H - B - v / max * (H - B - top);
   for (const f of [0, .5, 1]) {
     const v = Math.round(max * f), yy = yv(v);
@@ -370,13 +396,13 @@ function sparkline(vals, labels, name) {
   const n = T.length, slot = (W - L) / n, bw = Math.min(36, slot * .6);
   T.forEach((t, i) => {
     let acc = 0; const cx = L + slot * i + slot / 2;
-    const segs = ORDER.filter(st => (t.pq || {})[st]);
+    const segs = order.filter(st => val(t)[st]);
     segs.forEach((st, j) => {
-      const v = t.pq[st]; const y0 = yv(acc), y1 = yv(acc + v); acc += v;
+      const v = val(t)[st]; const y0 = yv(acc), y1 = yv(acc + v); acc += v;
       const isTop = j === segs.length - 1;
       const hgt = Math.max(0, y0 - y1 - (isTop ? 0 : 2));
-      const r = s("path", { d: isTop ? roundTop(cx - bw / 2, y1, bw, y0 - y1, 4) : `M${cx - bw / 2},${y1 + 2}h${bw}v${hgt}h${-bw}z`, fill: PQ[st].color });
-      r.addEventListener("mousemove", ev => showTip(ev, `${t.at} · ${PQ[st].label}: ${v}`));
+      const r = s("path", { d: isTop ? roundTop(cx - bw / 2, y1, bw, y0 - y1, 4) : `M${cx - bw / 2},${y1 + 2}h${bw}v${hgt}h${-bw}z`, fill: voc[st].color });
+      r.addEventListener("mousemove", ev => showTip(ev, `${t.at} · ${voc[st].label}: ${v}`));
       r.addEventListener("mouseleave", hideTip);
       svg.append(r);
     });
@@ -385,11 +411,10 @@ function sparkline(vals, labels, name) {
     }
   });
   box.append(svg);
-  const legend = h("div", { class: "legend" });
-  for (const st of ORDER) legend.append(h("span", null, h("span", { class: "sw", style: "background:" + PQ[st].color }), PQ[st].icon + " " + PQ[st].label));
-  box.append(legend);
   function roundTop(x, y, w, hh, r) { r = Math.min(r, hh, w / 2); return `M${x},${y + hh}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + hh}z`; }
-})();
+}
+pqTrend("#pqkextrend", KEX, KEX_ORDER, "pq_kex", "PQC-nyckelutbyte");
+pqTrend("#pqcerttrend", CERT, CERT_ORDER, "pq_cert", "PQC-certifikat");
 
 // ---- changes
 (function () {
@@ -410,7 +435,9 @@ function sparkline(vals, labels, name) {
   card("Stängda portar", d.closed_ports, x => h("li", null, h("span", { class: "minus" }, "−"), svc(x)));
   card("Ändrad krypto", d.crypto_changes, x => h("li", null,
     h("span", { class: x.better > 0 ? "plus" : x.better < 0 ? "minus" : "" }, x.better > 0 ? "▲" : x.better < 0 ? "▼" : "•"),
-    svc(x), h("br"), badge(x.before_pq || "none"), " → ", badge(x.after_pq || "none"),
+    svc(x),
+    h("div", { class: "pqpart", style: "margin-top:4px" }, h("span", { class: "names" }, "Nyckelutbyte"), pbadge(KEX, x.before_kex), "→", pbadge(KEX, x.after_kex)),
+    h("div", { class: "pqpart", style: "margin-top:4px" }, h("span", { class: "names" }, "Certifikat"), pbadge(CERT, x.before_cert), "→", pbadge(CERT, x.after_cert)),
     h("div", { class: "names mono" }, (x.before || "–") + " → " + (x.after || "–"))));
   card("Ändrad programvara", d.software_changes, x => h("li", null, h("span", { style: "margin-right:6px;font-weight:700" }, "•"), svc(x),
     h("div", { class: "names mono" }, (x.before || "–") + " → " + (x.after || "–"))));
@@ -434,11 +461,15 @@ for (const b of document.querySelectorAll("#tabs button")) b.addEventListener("c
 });
 
 // ---- services table
-let svcFilter = "all", svcSort = { k: "pq", dir: "asc" };
+let svcFilter = "all", svcSort = { k: "kex", dir: "asc" };
 const chipBox = $("#chips");
-const chipDefs = [["all", "Alla"], ...ORDER.map(st => [st, PQ[st].icon + " " + PQ[st].label]), ["none", "Utan krypto"]];
-for (const [k, label] of chipDefs) {
-  const n = k === "all" ? services.length : services.filter(x => x.pq === k).length;
+const chipDefs = [["all", "Alla", x => true],
+  ["kex-no", "✕ Saknar PQC-nyckelutbyte", x => x.kex === "no"], ["kex-yes", "✓ PQC-nyckelutbyte", x => x.kex === "yes"],
+  ["cert-no", "✕ Klassiskt certifikat", x => x.cert === "no"], ["cert-yes", "✓ PQC-certifikat", x => x.cert === "yes" || x.cert === "partial"],
+  ["unknown", "? Okänt", x => x.kex === "unknown"], ["none", "Utan krypto", x => !x.crypto]];
+const chipFilter = Object.fromEntries(chipDefs.map(([k, , f]) => [k, f]));
+for (const [k, label, f] of chipDefs) {
+  const n = services.filter(f).length;
   if (k !== "all" && !n) continue;
   chipBox.append(h("button", { class: "chip", type: "button", "aria-pressed": k === svcFilter, "data-k": k,
     onclick: ev => { svcFilter = k; for (const c of chipBox.children) c.setAttribute("aria-pressed", c.dataset.k === k); drawServices(); } },
@@ -446,26 +477,29 @@ for (const [k, label] of chipDefs) {
 }
 const searchText = x => [x.ip, ...x.names, x.port, x.proto, x.service, x.product, x.banner, x.crypto && x.crypto.summary,
   x.fp && x.fp.summary, x.fp && x.fp.os, x.fp && x.fp.http && x.fp.http.title, x.owner,
-  ...x.issues.map(i => i.text), x.crypto && x.crypto.ssh && x.crypto.ssh.kex.join(" "), x.crypto && x.crypto.tls && (x.crypto.tls.pq_groups || []).join(" ")].join(" ").toLowerCase();
+  ...x.issues.map(i => i.text), x.crypto && x.crypto.ssh && x.crypto.ssh.kex.join(" "), x.crypto && x.crypto.tls && (x.crypto.tls.pq_groups || []).join(" "),
+  x.pqi && (x.pqi.kex_algorithms || []).join(" "), x.pqi && x.pqi.cert_algorithm].join(" ").toLowerCase();
 const worstSev = x => Math.max(-1, ...x.issues.map(i => sevRank[i.severity] ?? 0));
 const sortKey = {
-  pq: x => pqRank[x.pq] * 10 - worstSev(x), host: x => (x.names[0] || x.ip), port: x => x.port, service: x => (x.fp && x.fp.summary) || x.product || x.service,
+  pq: x => pqRank[x.pq] * 10 - worstSev(x),
+  kex: x => partRank[x.kex] * 100 + partRank[x.cert] * 10 - worstSev(x), cert: x => partRank[x.cert] * 100 + partRank[x.kex] * 10 - worstSev(x), host: x => (x.names[0] || x.ip), port: x => x.port, service: x => (x.fp && x.fp.summary) || x.product || x.service,
   crypto: x => x.crypto ? x.crypto.summary : "~", issues: x => -(worstSev(x) * 100 + x.issues.length),
 };
 $("#q").addEventListener("input", drawServices);
 setupSort("#svc", svcSort, drawServices);
 function drawServices() {
   const q = $("#q").value.trim().toLowerCase();
-  let rows = services.filter(x => (svcFilter === "all" || x.pq === svcFilter) && (!q || searchText(x).includes(q)));
+  let rows = services.filter(x => chipFilter[svcFilter](x) && (!q || searchText(x).includes(q)));
   rows = sortBy(rows, sortKey[svcSort.k], svcSort.dir);
   const tb = $("#svc tbody"); tb.replaceChildren();
-  if (!rows.length) { tb.append(h("tr", null, h("td", { colspan: 6, class: "empty" }, services.length ? "Inga tjänster matchar filtret." : "Inga öppna tjänster hittades."))); return; }
+  if (!rows.length) { tb.append(h("tr", null, h("td", { colspan: 7, class: "empty" }, services.length ? "Inga tjänster matchar filtret." : "Inga öppna tjänster hittades."))); return; }
   for (const x of rows) {
     const issuesCell = h("td");
     for (const sev of ["high", "medium", "low"]) { const n = x.issues.filter(i => i.severity === sev).length; if (n) issuesCell.append(h("span", { class: "sev sev-" + sev, title: sev }, n)); }
     if (!issuesCell.childNodes.length) issuesCell.append(h("span", { class: "meta" }, "–"));
     const tr = h("tr", { class: "row", tabindex: 0 },
-      h("td", null, badge(x.pq)),
+      h("td", null, x.crypto ? pbadge(KEX, x.kex, kexTitle(x)) : badge("none")),
+      h("td", null, x.crypto ? pbadge(CERT, x.cert, x.pqi && x.pqi.cert_algorithm) : h("span", { class: "meta" }, "–")),
       h("td", null, h("div", null, x.names[0] || x.ip), h("div", { class: "names" }, x.ip + (x.names.length > 1 ? " · +" + (x.names.length - 1) + " namn" : "")),
         x.owner ? h("div", { class: "names" }, x.owner) : null),
       h("td", { class: "mono" }, x.port + "/" + x.proto),
@@ -473,12 +507,26 @@ function drawServices() {
         x.fp && (x.fp.summary || x.fp.os) ? h("div", { class: "names", title: "Identifierad programvara" }, [x.fp.summary, x.fp.os].filter(Boolean).join(" · ")) : null),
       h("td", { class: "mono" }, x.crypto ? x.crypto.summary : (x.banner || "–")),
       issuesCell);
-    const det = h("tr", { class: "detail", hidden: true }, h("td", { colspan: 6 }, details(x)));
+    const det = h("tr", { class: "detail", hidden: true }, h("td", { colspan: 7 }, details(x)));
     const toggle = () => { det.hidden = !det.hidden; };
     tr.addEventListener("click", toggle);
     tr.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
     tb.append(tr, det);
   }
+}
+function kexTitle(x) { const q = x.pqi; if (!q || !(q.kex_algorithms || []).length) return null;
+  return q.kex_algorithms.join(", ") + (q.kex_preferred ? " (föredras)" : " (stöds men föredras inte)"); }
+function pqBlock(x) {
+  const q = x.pqi || {}, isSSH = !!(x.crypto && x.crypto.ssh);
+  const kexText = { yes: q.kex_preferred ? "Servern väljer PQC-nyckelutbyte när klienten erbjuder det." : "Stöds, men servern föredrar ett klassiskt nyckelutbyte.",
+    no: "Bara klassiskt nyckelutbyte. Inspelad trafik kan dekrypteras av en framtida kvantdator.", unknown: "Kunde inte avgöras utifrån." }[x.kex];
+  const certText = { yes: "Både nyckel och signatur är postkvant.", partial: "Bara en del (nyckel eller signatur) är postkvant.",
+    no: isSSH ? "Klassiska värdnycklar; ingen standardiserad PQC-värdnyckel finns ännu." : "Klassiskt certifikat; publika CA:er utfärdar ännu inte PQC-certifikat.",
+    unknown: x.crypto && x.crypto.ike ? "IKE-certifikat skickas först i IKE_AUTH och syns inte i skanningen." : "Kunde inte avgöras utifrån.", none: "Protokollet har inget certifikat." }[x.cert];
+  return h("div", null, h("h4", null, "Postkvant (PQC)"), kv([
+    ["1. Nyckelutbyte", h("div", null, h("div", { class: "pqpart" }, pbadge(KEX, x.kex), (q.kex_algorithms || []).length ? algos(q.kex_algorithms, () => true) : null), h("div", { class: "names" }, kexText))],
+    [isSSH ? "2. Värdnyckel" : "2. Certifikat", h("div", null, h("div", { class: "pqpart" }, pbadge(CERT, x.cert), q.cert_algorithm ? h("code", null, q.cert_algorithm) : null), h("div", { class: "names" }, certText))],
+    ["Sammanvägt", badge(x.pq)]]));
 }
 function kv(pairs) { const dl = h("dl", { class: "kv" }); for (const [k, v] of pairs) if (v != null && v !== "" && !(Array.isArray(v) && !v.length)) dl.append(h("dt", null, k), h("dd", null, v)); return dl; }
 function algos(list, isPQ) { return h("div", { class: "algos" }, (list || []).map(a => h("code", { class: isPQ && isPQ(a) ? "pq" : "" }, a))); }
@@ -499,6 +547,7 @@ function details(x) {
       ["Omdirigerar till", w.location && h("code", null, w.location)],
       ["Headers", Object.keys(hd).length ? h("div", null, Object.entries(hd).map(([k, v]) => h("div", null, h("code", null, k + ": " + v)))) : ""]])));
   }
+  if (c) g.append(pqBlock(x));
   const net = ownerOf.get(x.ip);
   if (net) g.append(h("div", null, h("h4", null, "Nätägare"), netKV(net)));
   if (c && c.tls) {
@@ -685,7 +734,7 @@ function drawOwners() {
   for (const x of R.sources || []) tb.append(h("tr", null, h("td", null, x.name), h("td", { class: "mono" }, x.found), h("td", { class: "mono" }, x.duration || ""),
     h("td", null, x.error ? h("span", { class: "sev sev-high" }, "fel") : x.skipped ? h("span", { class: "sev sev-info" }, "överhoppad") : "✓", " ", h("span", { class: "names" }, x.error || x.skipped || ""))));
   const hb = $("#hist tbody");
-  for (const t of [...T].reverse()) hb.append(h("tr", null, h("td", null, t.at), ...[t.subdomains, t.live, t.ips, t.open_ports, t.owners ?? "–", (t.pq || {}).safe || 0, (t.pq || {}).hybrid || 0, (t.pq || {}).vulnerable || 0, t.dns_issues ? (t.dns_issues.high || 0) + (t.dns_issues.medium || 0) : "–"].map(v => h("td", { class: "mono" }, v))));
+  for (const t of [...T].reverse()) hb.append(h("tr", null, h("td", null, t.at), ...[t.subdomains, t.live, t.ips, t.open_ports, t.owners ?? "–", (t.pq_kex || {}).yes || 0, (t.pq_kex || {}).no || 0, (t.pq_cert || {}).yes || 0, t.dns_issues ? (t.dns_issues.high || 0) + (t.dns_issues.medium || 0) : "–"].map(v => h("td", { class: "mono" }, v))));
 })();
 
 // ---- sorting helpers

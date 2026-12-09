@@ -61,6 +61,7 @@ func certInfo(chain []*x509.Certificate, host string, now time.Time) *model.Cert
 		NotAfter:  leaf.NotAfter,
 		KeyType:   keyType(leaf),
 	}
+	_, ci.PQKey = pqSigOIDs[pkOID(leaf.RawSubjectPublicKeyInfo)]
 	if ci.Subject == "" {
 		ci.Subject = leaf.Subject.String()
 	}

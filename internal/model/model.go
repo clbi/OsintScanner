@@ -143,11 +143,47 @@ type Crypto struct {
 	Protocol string `json:"protocol"`
 	PQStatus string `json:"pq_status"`
 	// Summary is one human-readable line, e.g. "TLS 1.3, X25519MLKEM768, AES-128-GCM".
-	Summary string   `json:"summary"`
-	TLS     *TLSInfo `json:"tls,omitempty"`
-	SSH     *SSHInfo `json:"ssh,omitempty"`
-	IKE     *IKEInfo `json:"ike,omitempty"`
-	Issues  []Issue  `json:"issues,omitempty"`
+	Summary string `json:"summary"`
+	// PQ splits the post-quantum check in two: does the service support a
+	// post-quantum key exchange, and is its certificate (or SSH host key)
+	// post-quantum. Results saved before this field existed lack it; use
+	// cryptoscan.Classify to derive it from the protocol details.
+	PQ     *PQCheck `json:"pq,omitempty"`
+	TLS    *TLSInfo `json:"tls,omitempty"`
+	SSH    *SSHInfo `json:"ssh,omitempty"`
+	IKE    *IKEInfo `json:"ike,omitempty"`
+	Issues []Issue  `json:"issues,omitempty"`
+}
+
+// Answers in a PQCheck.
+const (
+	// PQYes: post-quantum.
+	PQYes = "yes"
+	// PQPartial: only part is post-quantum, e.g. a PQ signature on a
+	// classical key.
+	PQPartial = "partial"
+	// PQNo: classical only.
+	PQNo = "no"
+	// PQNone: the protocol has no certificate or host key to check.
+	PQNone = "none"
+)
+
+// PQCheck is the post-quantum check of a service, in two parts.
+type PQCheck struct {
+	// KEX tells whether the service supports a post-quantum (hybrid) key
+	// exchange such as X25519MLKEM768: "yes", "no" or "unknown".
+	KEX string `json:"kex"`
+	// KEXAlgorithms lists the post-quantum key exchanges it accepts.
+	KEXAlgorithms []string `json:"kex_algorithms,omitempty"`
+	// KEXPreferred is set when the server picks a post-quantum key
+	// exchange by itself when the client offers one.
+	KEXPreferred bool `json:"kex_preferred,omitempty"`
+	// Cert tells whether the server certificate (SSH: host key) is
+	// post-quantum, e.g. ML-DSA or SLH-DSA: "yes", "partial", "no",
+	// "unknown" or "none".
+	Cert string `json:"cert"`
+	// CertAlgorithm names the key and signature, e.g. "ECDSA-P-256 · ECDSA-SHA256".
+	CertAlgorithm string `json:"cert_algorithm,omitempty"`
 }
 
 // Issue is one finding about a service's crypto.
@@ -183,9 +219,11 @@ type CertInfo struct {
 	KeyType            string    `json:"key_type"`
 	SignatureAlgorithm string    `json:"signature_algorithm"`
 	PQSignature        bool      `json:"pq_signature"`
-	SelfSigned         bool      `json:"self_signed"`
-	Trusted            bool      `json:"trusted"`
-	VerifyError        string    `json:"verify_error,omitempty"`
+	// PQKey is set when the certificate's public key is post-quantum.
+	PQKey       bool   `json:"pq_key,omitempty"`
+	SelfSigned  bool   `json:"self_signed"`
+	Trusted     bool   `json:"trusted"`
+	VerifyError string `json:"verify_error,omitempty"`
 }
 
 // SSHInfo lists what an SSH server offers in its key exchange init.

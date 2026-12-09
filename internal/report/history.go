@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/clbi/OsintScanner/internal/cryptoscan"
 	"github.com/clbi/OsintScanner/internal/fingerprint"
 	"github.com/clbi/OsintScanner/internal/model"
 )
@@ -46,7 +47,20 @@ func LoadResult(path string) (*model.Result, error) {
 	if r.Tool != "osintscanner" || r.Target == "" {
 		return nil, fmt.Errorf("%s: not an osintscanner result", path)
 	}
+	FillPQ(&r)
 	return &r, nil
+}
+
+// FillPQ derives the two-part post-quantum check for services saved before
+// Crypto.PQ existed, so old and new runs can be compared.
+func FillPQ(r *model.Result) {
+	for hi := range r.Hosts {
+		for pi := range r.Hosts[hi].Ports {
+			if c := r.Hosts[hi].Ports[pi].Crypto; c != nil && c.PQ == nil {
+				c.PQ = cryptoscan.Classify(c)
+			}
+		}
+	}
 }
 
 // Diff lists what changed between two runs.
@@ -181,6 +195,12 @@ type CryptoChange struct {
 	After    string `json:"after"`
 	BeforePQ string `json:"before_pq"`
 	AfterPQ  string `json:"after_pq"`
+	// BeforeKEX/AfterKEX and BeforeCert/AfterCert are the two parts of the
+	// post-quantum check: PQ key exchange support and PQ certificate.
+	BeforeKEX  string `json:"before_kex,omitempty"`
+	AfterKEX   string `json:"after_kex,omitempty"`
+	BeforeCert string `json:"before_cert,omitempty"`
+	AfterCert  string `json:"after_cert,omitempty"`
 	// Better is +1 when PQ status improved, -1 when it got worse, 0 otherwise.
 	Better int `json:"better"`
 }
@@ -195,6 +215,19 @@ type SoftwareChange struct {
 }
 
 var pqRank = map[string]int{model.PQVulnerable: 0, model.PQUnknown: 1, model.PQHybrid: 2, model.PQSafe: 3}
+
+// partRank orders the answers of one part of a PQCheck, worst first.
+var partRank = map[string]int{model.PQNo: 0, model.PQUnknown: 1, model.PQNone: 1, "": 1, model.PQPartial: 2, model.PQYes: 3}
+
+func cmpRank(a, b int) int {
+	switch {
+	case b > a:
+		return 1
+	case b < a:
+		return -1
+	}
+	return 0
+}
 
 // Compare lists what changed from prev to cur.
 func Compare(prev, cur *model.Result) *Diff {
@@ -232,13 +265,16 @@ func Compare(prev, cur *model.Result) *Diff {
 		}
 		bs, as := cryptoSig(old.port.Crypto), cryptoSig(p.port.Crypto)
 		bpq, apq := pqOf(old.port.Crypto), pqOf(p.port.Crypto)
-		if bs != as || bpq != apq {
-			c := CryptoChange{PortRef: p.ref, Before: bs, After: as, BeforePQ: bpq, AfterPQ: apq}
-			switch {
-			case pqRank[apq] > pqRank[bpq]:
-				c.Better = 1
-			case pqRank[apq] < pqRank[bpq]:
-				c.Better = -1
+		bk, bc := pqParts(old.port.Crypto)
+		ak, ac := pqParts(p.port.Crypto)
+		if bs != as || bpq != apq || bk != ak || bc != ac {
+			c := CryptoChange{PortRef: p.ref, Before: bs, After: as, BeforePQ: bpq, AfterPQ: apq,
+				BeforeKEX: bk, AfterKEX: ak, BeforeCert: bc, AfterCert: ac}
+			// The key exchange decides; the certificate breaks ties.
+			if c.Better = cmpRank(partRank[bk], partRank[ak]); c.Better == 0 {
+				if c.Better = cmpRank(partRank[bc], partRank[ac]); c.Better == 0 {
+					c.Better = cmpRank(pqRank[bpq], pqRank[apq])
+				}
 			}
 			d.CryptoChanges = append(d.CryptoChanges, c)
 		}
@@ -444,6 +480,18 @@ func sortRefs(r []PortRef) {
 	})
 }
 
+// pqParts returns the key exchange and certificate answers of c.
+func pqParts(c *model.Crypto) (kex, cert string) {
+	if c == nil {
+		return "", ""
+	}
+	q := c.PQ
+	if q == nil {
+		q = cryptoscan.Classify(c)
+	}
+	return q.KEX, q.Cert
+}
+
 func pqOf(c *model.Crypto) string {
 	if c == nil {
 		return ""
@@ -493,6 +541,9 @@ type Point struct {
 	OpenPorts  int            `json:"open_ports"`
 	Owners     int            `json:"owners"`
 	PQ         map[string]int `json:"pq"`
+	// PQKEX and PQCert count services by the two parts of the PQ check.
+	PQKEX  map[string]int `json:"pq_kex"`
+	PQCert map[string]int `json:"pq_cert"`
 	// DNSIssues counts DNS findings by severity.
 	DNSIssues map[string]int `json:"dns_issues,omitempty"`
 }
@@ -501,7 +552,7 @@ type Point struct {
 func Trend(runs []*model.Result) []Point {
 	var out []Point
 	for _, r := range runs {
-		p := Point{At: r.StartedAt.Format("2006-01-02 15:04"), PQ: map[string]int{}, IPs: len(r.Hosts), Subdomains: len(r.Subdomains)}
+		p := Point{At: r.StartedAt.Format("2006-01-02 15:04"), PQ: map[string]int{}, PQKEX: map[string]int{}, PQCert: map[string]int{}, IPs: len(r.Hosts), Subdomains: len(r.Subdomains)}
 		for _, s := range r.Subdomains {
 			if s.Resolved {
 				p.Live++
@@ -519,6 +570,9 @@ func Trend(runs []*model.Result) []Point {
 			for _, pt := range h.Ports {
 				if pt.Crypto != nil {
 					p.PQ[pt.Crypto.PQStatus]++
+					k, c := pqParts(pt.Crypto)
+					p.PQKEX[k]++
+					p.PQCert[c]++
 				}
 			}
 		}

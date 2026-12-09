@@ -277,16 +277,19 @@ func cryptoStage(ctx context.Context, cfg config.Config, res *model.Result, log 
 		}
 	})
 
-	counts := map[string]int{}
+	kex, cert := map[string]int{}, map[string]int{}
 	for _, h := range res.Hosts {
 		for _, p := range h.Ports {
-			if p.Crypto != nil {
-				counts[p.Crypto.PQStatus]++
+			if p.Crypto != nil && p.Crypto.PQ != nil {
+				kex[p.Crypto.PQ.KEX]++
+				cert[p.Crypto.PQ.Cert]++
 			}
 		}
 	}
-	log("Post-quantum: %d safe, %d hybrid, %d vulnerable, %d unknown",
-		counts[model.PQSafe], counts[model.PQHybrid], counts[model.PQVulnerable], counts[model.PQUnknown])
+	log("PQC key exchange: %d supported, %d missing, %d unknown",
+		kex[model.PQYes], kex[model.PQNo], kex[model.PQUnknown])
+	log("PQC certificate/host key: %d post-quantum, %d partly, %d classical, %d unknown",
+		cert[model.PQYes], cert[model.PQPartial], cert[model.PQNo], cert[model.PQUnknown])
 }
 
 // fingerprintStage asks every open TCP service what software it runs.

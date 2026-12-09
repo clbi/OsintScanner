@@ -102,7 +102,7 @@ för att känna igen tjänsten.
 En enda HTML-fil utan externa beroenden, med ljust och mörkt läge:
 
 - Nyckeltal med trend över tidigare körningar
-- Postkvantstatus nu och per körning
+- Postkvantkontrollen i två delar, nu och per körning: stöds PQC-nyckelutbyte, och är servercertifikatet PQC
 - Förändringar sedan förra körningen: nya och försvunna subdomäner, nya och stängda portar, ändrad krypto (bättre ▲ eller sämre ▼)
 - Ändrad programvara sedan förra körningen, t.ex. `nginx 1.24.0 → nginx 1.25.3`
 - Sökbar och filtrerbar tabell över alla tjänster med identifierad programvara; klicka på en rad för programvara, headers, TLS-, certifikat-, SSH- eller IKE-detaljer och råd
@@ -158,7 +158,16 @@ förra körningen. SOA jämförs inte, eftersom serienumret ändras vid varje ä
 
 ## Krypto och postkvant
 
-Varje öppen tjänst får en postkvantstatus:
+Postkvantkontrollen görs i två delar för varje tjänst, och rapporten visar dem var för sig:
+
+| Del | Fråga | Svar |
+|---|---|---|
+| **1. Nyckelutbyte** (`pq.kex`) | Stöder tjänsten ett postkvant-nyckelutbyte, t.ex. X25519MLKEM768, mlkem768x25519-sha256 eller ML-KEM i IKEv2? Rapporten visar också om servern föredrar det. | `yes`, `no`, `unknown` |
+| **2. Certifikat** (`pq.cert`) | Är servercertifikatet (för SSH: värdnyckeln) postkvant, t.ex. ML-DSA eller SLH-DSA? `partial` betyder att bara nyckeln eller bara signaturen är det. | `yes`, `partial`, `no`, `unknown`, `none` |
+
+Resultatfiler från äldre versioner saknar `pq`; då räknas båda delarna fram ur TLS-, SSH- och IKE-detaljerna när de läses in, så jämförelsen fungerar bakåt.
+
+Dessutom får varje tjänst en sammanvägd status:
 
 | Status | Betydelse |
 |---|---|
