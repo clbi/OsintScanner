@@ -102,7 +102,17 @@ func (s *Scanner) Run(ctx context.Context, hosts []model.Host, progress Progress
 	close(ch)
 	wg.Wait()
 
+	for hi := range hosts {
+		for pi := range hosts[hi].Ports {
+			if c := hosts[hi].Ports[pi].Crypto; c != nil {
+				c.PQ = Classify(c)
+			}
+		}
+	}
 	for hi, ports := range udpFound {
+		for i := range ports {
+			ports[i].Crypto.PQ = Classify(ports[i].Crypto)
+		}
 		hosts[hi].Ports = append(hosts[hi].Ports, ports...)
 		sort.SliceStable(hosts[hi].Ports, func(a, b int) bool {
 			pa, pb := hosts[hi].Ports[a], hosts[hi].Ports[b]

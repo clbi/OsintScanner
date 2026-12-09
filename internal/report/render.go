@@ -31,6 +31,7 @@ func Render(cur *model.Result, history []*model.Result) ([]byte, error) {
 			runs = append(runs, r)
 		}
 	}
+	FillPQ(cur)
 	d := data{Result: cur, GeneratedAt: time.Now().Format(time.RFC3339)}
 	if len(runs) > 0 {
 		d.Diff = Compare(runs[len(runs)-1], cur)

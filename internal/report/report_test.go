@@ -44,6 +44,9 @@ func TestCompare(t *testing.T) {
 	if len(d.CryptoChanges) != 1 || d.CryptoChanges[0].Better != 1 || d.CryptoChanges[0].AfterPQ != "hybrid" {
 		t.Errorf("crypto: %+v", d.CryptoChanges)
 	}
+	if c := d.CryptoChanges[0]; c.BeforeKEX != model.PQNo || c.AfterKEX != model.PQYes || c.BeforeCert != model.PQUnknown {
+		t.Errorf("pq parts: %+v", c)
+	}
 	if d.Empty() || !Compare(b, b).Empty() {
 		t.Error("Empty wrong")
 	}
@@ -181,5 +184,37 @@ func TestCompareDNS(t *testing.T) {
 	html, err := Render(b, []*model.Result{a})
 	if err != nil || !strings.Contains(string(html), `id="tab-dns"`) {
 		t.Errorf("render: %v", err)
+	}
+}
+
+// Results saved before the two-part PQ check existed have no "pq" object.
+// Loading one must derive it so old and new runs compare.
+func TestLoadLegacyPQ(t *testing.T) {
+	dir := t.TempDir()
+	old := `{"schema_version":1,"tool":"osintscanner","target":"example.com","started_at":"2026-12-01T08:00:00Z",
+"hosts":[{"ip":"192.0.2.1","names":["example.com"],"ports":[
+{"port":443,"protocol":"tcp","service":"https","crypto":{"protocol":"tls","pq_status":"hybrid","summary":"x",
+ "tls":{"version":"TLS 1.3","cipher":"TLS_AES_128_GCM_SHA256","key_exchange":"X25519MLKEM768","pq_groups":["X25519MLKEM768"],"tls13":true,
+ "cert":{"subject":"example.com","issuer":"CA","key_type":"ECDSA-P-256","signature_algorithm":"ECDSA-SHA256","pq_signature":false,"self_signed":false,"trusted":true,"not_before":"2026-01-01T00:00:00Z","not_after":"2027-01-01T00:00:00Z"}}}},
+{"port":22,"protocol":"tcp","service":"ssh","crypto":{"protocol":"ssh","pq_status":"vulnerable","summary":"y",
+ "ssh":{"banner":"SSH-2.0-OpenSSH_8.4","kex":["curve25519-sha256"],"host_keys":["ssh-ed25519"],"ciphers":[],"macs":[]}}}]}]}`
+	path := filepath.Join(dir, "old.json")
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, err := LoadResult(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tls, ssh := r.Hosts[0].Ports[0].Crypto.PQ, r.Hosts[0].Ports[1].Crypto.PQ
+	if tls == nil || tls.KEX != model.PQYes || tls.Cert != model.PQNo || !tls.KEXPreferred {
+		t.Errorf("tls: %+v", tls)
+	}
+	if ssh == nil || ssh.KEX != model.PQNo || ssh.Cert != model.PQNo {
+		t.Errorf("ssh: %+v", ssh)
+	}
+	tr := Trend([]*model.Result{r})
+	if tr[0].PQKEX[model.PQYes] != 1 || tr[0].PQKEX[model.PQNo] != 1 || tr[0].PQCert[model.PQNo] != 2 {
+		t.Errorf("trend: %+v", tr[0])
 	}
 }
